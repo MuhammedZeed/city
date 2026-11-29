@@ -56,17 +56,17 @@ const GAME_APP_URL =
 const ROLE_OPTIONS: { id: AdminRole; title: string; subtitle: string }[] = [
   {
     id: 'founder',
-    title: 'المؤسس (Founder)',
+    title: 'أ. محمد',
     subtitle: 'صلاحية كاملة: السيرفرات، المدفوعات، الأسعار، كلمات المرور، والنسخ الاحتياطي',
   },
   {
     id: 'partner',
-    title: 'الشريك (Partner)',
-    subtitle: 'اطلاع للقراءة فقط على التقارير المالية والمدفوعات واللاعبين',
+    title: 'أ. سامي',
+    subtitle: 'صلاحية إدارة وتعديل السيرفرات، المدفوعات، اللاعبين، الأسعار ووسائل الدفع، السوق والدعم',
   },
   {
     id: 'support',
-    title: 'الدعم الفني (Support)',
+    title: 'الدعم الفني',
     subtitle: 'إدارة والرد على تذاكر اللاعبين فقط دون الوصول للبيانات المالية',
   },
 ];
@@ -180,7 +180,7 @@ export default function App() {
     [handleUnauthorized, pushToast]
   );
 
-  // Periodic background refresh from D1 every 15s while authenticated
+  // Periodic background refresh from server every 15s while authenticated
   useEffect(() => {
     if (!adminToken) return;
     const timer = window.setInterval(() => {
@@ -211,7 +211,7 @@ export default function App() {
       setAdminRole(res.role);
       setLoginPassword('');
       await fetchOverview(res.token, false);
-      pushToast('تم فتح الجلسة الإدارية والاتصال بقاعدة D1 بنجاح.', 'success');
+      pushToast('تم فتح الجلسة الإدارية والاتصال بنجاح.', 'success');
     } catch (err) {
       setLoginError(
         err instanceof Error ? err.message : 'تعذر التحقق من كلمة المرور الإدارية.'
@@ -305,7 +305,7 @@ export default function App() {
           handleUnauthorized(err.message);
         } else {
           pushToast(
-            err instanceof Error ? err.message : 'تعذر حفظ التعديل في Cloudflare D1.',
+            err instanceof Error ? err.message : 'تعذر حفظ التعديل في الخادم.',
             'error'
           );
         }
@@ -334,7 +334,7 @@ export default function App() {
           note,
           Date.now()
         ),
-      'تم تنفيذ قرار المراجعة وحفظه في السجل المالي بقاعدة D1.'
+      'تم تنفيذ قرار المراجعة وحفظه في السجل المالي بنجاح.'
     );
   };
 
@@ -354,8 +354,8 @@ export default function App() {
           Date.now()
         ),
       decision === 'approve'
-        ? 'تم اعتماد تسجيل اللاعب وفاتورة التفعيل في D1 بنجاح.'
-        : 'تم رفض طلب التسجيل وتحديث حالته في D1.'
+        ? 'تم اعتماد تسجيل اللاعب وفاتورة التفعيل بنجاح.'
+        : 'تم رفض طلب التسجيل وتحديث حالته بنجاح.'
     );
   };
 
@@ -393,7 +393,7 @@ export default function App() {
           reason,
           Date.now()
         ),
-      freeze ? 'تم تجميد تداول الحساب مؤقتًا في D1.' : 'تم فك تجميد الحساب في السوق.'
+      freeze ? 'تم تجميد تداول الحساب مؤقتًا.' : 'تم فك تجميد الحساب في السوق.'
     );
   };
 
@@ -405,7 +405,7 @@ export default function App() {
       accountId,
       (player) =>
         adminUpdatePlayerAccount(player.state, patch, adminRole, Date.now()),
-      'تم حفظ التعديلات الشاملة على حساب اللاعب في Cloudflare D1 بنجاح.'
+      'تم حفظ التعديلات الشاملة على حساب اللاعب بنجاح.'
     );
   };
 
@@ -432,8 +432,8 @@ export default function App() {
         pushToast(check.error, 'error');
         return false;
       }
-    } else if (adminRole !== 'founder') {
-      pushToast('تعديل الأسعار أو السيرفرات أو الإعدادات العامة حصري للمؤسس.', 'error');
+    } else if (adminRole !== 'founder' && adminRole !== 'partner') {
+      pushToast('تعديل الأسعار أو السيرفرات أو الإعدادات العامة متاح لـ أ. محمد و أ. سامي فقط.', 'error');
       return false;
     }
 
@@ -456,7 +456,7 @@ export default function App() {
           state: { ...p.state, adminConfig: res.adminConfig },
         }))
       );
-      pushToast('تم حفظ الإعدادات وتحديث جميع السيرفرات والأسعار في D1.', 'success');
+      pushToast('تم حفظ الإعدادات وتحديث جميع السيرفرات والأسعار بنجاح.', 'success');
       return true;
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401) {
@@ -479,8 +479,8 @@ export default function App() {
     text: string,
     attachments: TicketAttachment[]
   ) => {
-    if (adminRole !== 'founder' && adminRole !== 'support') {
-      pushToast('الرد على تذاكر الدعم متاح للمؤسس أو فريق الدعم فقط.', 'error');
+    if (adminRole !== 'founder' && adminRole !== 'partner' && adminRole !== 'support') {
+      pushToast('الرد على تذاكر الدعم متاح لفريق الإدارة والدعم فقط.', 'error');
       return;
     }
     void persistPlayerMutation(
@@ -494,7 +494,7 @@ export default function App() {
           attachments,
           Date.now()
         ),
-      'تم إرسال رد الدعم الفني وحفظه في D1.'
+      'تم إرسال رد الدعم الفني وحفظه بنجاح.'
     );
   };
 
@@ -513,7 +513,7 @@ export default function App() {
           adminRole,
           Date.now()
         ),
-      'تم تحديث حالة التذكرة في D1.'
+      'تم تحديث حالة التذكرة بنجاح.'
     );
   };
 
@@ -536,7 +536,7 @@ export default function App() {
           body: { newPassword },
         }
       );
-      pushToast(res.message || 'تم تحديث كلمة مرور اللاعب في D1.', 'success');
+      pushToast(res.message || 'تم تحديث كلمة مرور اللاعب بنجاح.', 'success');
       return {};
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401) {
@@ -573,7 +573,7 @@ export default function App() {
       setRoleCredentials(res.credentials);
       pushToast(
         targetRole === 'founder'
-          ? 'تم تحديث كلمة مرور المؤسس وإنهاء الجلسات الأخرى بنجاح.'
+          ? 'تم تحديث كلمة مرور أ. محمد وإنهاء الجلسات الأخرى بنجاح.'
           : 'تم تعيين كلمة مرور مستقلة للصلاحية وإنهاء جلساتها السابقة بنجاح.',
         'success'
       );
@@ -610,7 +610,7 @@ export default function App() {
         }
       );
       setRoleCredentials(res.credentials);
-      pushToast('تمت إعادة ضبط كلمة المرور للاعتماد على متغير الخادم (Secret).', 'info');
+      pushToast('تمت إعادة ضبط كلمة المرور للاعتماد على إعدادات الخادم الافتراضية.', 'info');
       return {};
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401) {
@@ -643,17 +643,17 @@ export default function App() {
         body: {
           serverId: serverId || 'ALL',
           label: label.trim(),
-          createdBy: 'المؤسس (Founder)',
+          createdBy: 'أ. محمد',
         },
       });
       setBackupSnapshots(res.backups);
-      pushToast('تم إنشاء نسخة احتياطية كاملة للسيرفر وحفظها في قاعدة D1 بنجاح.', 'success');
+      pushToast('تم إنشاء نسخة احتياطية كاملة للسيرفر وحفظها بنجاح.', 'success');
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401) {
         handleUnauthorized(err.message);
       } else {
         pushToast(
-          err instanceof Error ? err.message : 'تعذر حفظ النسخة الاحتياطية في D1.',
+          err instanceof Error ? err.message : 'تعذر حفظ النسخة الاحتياطية.',
           'error'
         );
       }
@@ -667,7 +667,7 @@ export default function App() {
     payloadJson?: string;
   }): Promise<boolean> => {
     if (adminRole !== 'founder') {
-      pushToast('استعادة النسخ الاحتياطية حصرية لحساب المؤسس (Founder).', 'error');
+      pushToast('استعادة النسخ الاحتياطية حصرية لحساب أ. محمد.', 'error');
       return false;
     }
     const token = tokenRef.current;
@@ -692,7 +692,7 @@ export default function App() {
         return res.players[0]?.accountId ?? '';
       });
       pushToast(
-        `تمت استعادة السيرفر "${res.serverName}" بالكامل (${res.restoredPlayersCount} لاعب) إلى D1 بنجاح.`,
+        `تمت استعادة السيرفر "${res.serverName}" بالكامل (${res.restoredPlayersCount} لاعب) بنجاح.`,
         'success'
       );
       return true;
@@ -701,7 +701,7 @@ export default function App() {
         handleUnauthorized(err.message);
       } else {
         pushToast(
-          err instanceof Error ? err.message : 'تعذر استعادة النسخة الاحتياطية في D1.',
+          err instanceof Error ? err.message : 'تعذر استعادة النسخة الاحتياطية.',
           'error'
         );
       }
@@ -713,7 +713,7 @@ export default function App() {
 
   const handleDeleteBackupSnapshot = async (snapshotId: string) => {
     if (adminRole !== 'founder') {
-      pushToast('حذف النسخ الاحتياطية حصري للمؤسس فقط.', 'error');
+      pushToast('حذف النسخ الاحتياطية حصري لحساب أ. محمد فقط.', 'error');
       return;
     }
     const token = tokenRef.current;
@@ -731,7 +731,7 @@ export default function App() {
         }
       );
       setBackupSnapshots(res.backups);
-      pushToast('تم حذف النسخة الاحتياطية من قاعدة D1.', 'info');
+      pushToast('تم حذف النسخة الاحتياطية بنجاح.', 'info');
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401) {
         handleUnauthorized(err.message);
@@ -755,10 +755,10 @@ export default function App() {
           </div>
           <div>
             <div className="text-sm sm:text-base font-bold text-amber-300">
-              ENGINORA CITY ADMIN — لوحة الإدارة السحابية (D1)
+              ENGINORA CITY ADMIN — لوحة الإدارة والتحكم
             </div>
             <div className="text-[11px] text-slate-400">
-              إدارة متصلة مباشرة مع Cloudflare Workers وقاعدة بيانات Cloudflare D1
+              إدارة متكاملة للمنصة، السيرفرات، المدفوعات، وحسابات اللاعبين
             </div>
           </div>
         </div>
@@ -799,7 +799,7 @@ export default function App() {
                     بوابة الدخول الإداري الموثقة
                   </h1>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    اختر الدور الوظيفي وأدخل كلمة المرور المستقلة الخاصة بهذه الصلاحية للوصول إلى قاعدة D1
+                    اختر الصلاحية وأدخل كلمة المرور المستقلة الخاصة بها للدخول إلى لوحة الإدارة
                   </p>
                 </div>
               </div>

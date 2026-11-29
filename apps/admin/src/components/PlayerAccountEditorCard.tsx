@@ -127,7 +127,7 @@ export const PlayerAccountEditorCard: React.FC<{
       setIsDirty(false);
       setSyncedRevision(player.revision);
       setFeedback({
-        text: `تم حفظ تعديلات حساب ${draft.commanderName || player.commanderName} في Cloudflare D1 وسيتحدّث عند اللاعب تلقائيًا.`,
+        text: `تم حفظ تعديلات حساب ${draft.commanderName || player.commanderName} وسيتحدّث عند اللاعب تلقائيًا.`,
       });
     } else {
       setFeedback({
@@ -146,14 +146,14 @@ export const PlayerAccountEditorCard: React.FC<{
         <div>
           <h4 className="font-bold text-sm text-emerald-300 flex items-center gap-1.5">
             <SlidersHorizontal className="w-4 h-4" />
-            <span>لوحة التحكم الكاملة بحساب اللاعب (تعديل مباشر في D1)</span>
+            <span>لوحة التحكم الكاملة بحساب اللاعب</span>
           </h4>
           <p className="text-[11px] text-slate-400 mt-0.5">
             عدّل الجواهر، الموارد، السيرفر، حالة الحساب، الاشتراكات، أو بطاقات التسريع مباشرة؛ مع بقاء التفعيل التلقائي عبر صفحة الاعتمادات فعالًا كما هو.
           </p>
         </div>
         <span className="text-[10px] px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/35 text-emerald-300 font-semibold">
-          حصري للمؤسس
+          تحكم إداري مباشر
         </span>
       </div>
 
@@ -506,8 +506,8 @@ export const PlayerAccountEditorCard: React.FC<{
             <Save className="w-4 h-4" />
             <span>
               {saving || busyAction
-                ? "جارٍ الحفظ في D1..."
-                : "حفظ جميع تعديلات حساب اللاعب في D1"}
+                ? "جارٍ الحفظ..."
+                : "حفظ جميع تعديلات حساب اللاعب"}
             </span>
           </button>
           {isDirty && (

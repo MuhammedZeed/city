@@ -62,7 +62,7 @@ function buildConsolidatedDocument(
    - **بداية الأسبوع الجديد:** الساعة **21:00 بتوقيت UTC مساء يوم الأحد**.
 2. **فصل تطبيق اللعبة عن تطبيق الإدارة:**
    - **ENGINORA CITY GAME (\`apps/game\`):** تطبيق مستقل للاعبين يدخل مباشرة إلى اللعبة دون أي شيفرة أو مسارات إدارية.
-   - **ENGINORA CITY ADMIN (\`apps/admin\`):** تطبيق مستقل لصاحب المشروع والإدارة يرتبط مستقبلًا بالخادم المشترك وقاعدة البيانات **Cloudflare D1** مع حماية الصلاحيات من جهة الخادم.
+   - **ENGINORA CITY ADMIN (\`apps/admin\`):** تطبيق مستقل للإدارة يرتبط بالخادم السحابي مع حماية الصلاحيات من جهة الخادم.
    - **الحزمة المشتركة (\`packages/shared\`):** توحد نماذج البيانات، ثوابت الاقتصاد، ودوال المحرك الأساسية وعقود الـ API.
 
 ---
@@ -207,16 +207,16 @@ export const FounderVaultSection: React.FC<FounderVaultSectionProps> = ({
         <div className="space-y-1">
           <h3 className="text-sm font-bold text-amber-300 flex items-center gap-2">
             <FolderArchive className="w-4 h-4 shrink-0" />
-            <span>خزنة المؤسس: تنزيل ملفات المشروعين والوثيقة الكاملة</span>
+            <span>خزنة أ. محمد: تنزيل ملفات المشروعين والوثيقة الكاملة</span>
           </h3>
           <p className="text-[11px] text-slate-300 leading-relaxed">
-            هذا القسم حصري تمامًا لحساب <strong>المؤسس فقط</strong>؛ لا يظهر للشريك أو الدعم الفني، وغير موجود نهائيًا في مشروع اللعبة.
+            هذا القسم حصري تمامًا لحساب <strong>أ. محمد فقط</strong>؛ لا يظهر لـ أ. سامي أو الدعم الفني، وغير موجود نهائيًا في مشروع اللعبة.
           </p>
         </div>
 
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-bold shrink-0">
           <Lock className="w-3.5 h-3.5" />
-          <span>سري — للمؤسس فقط</span>
+          <span>سري — لحساب أ. محمد فقط</span>
         </span>
       </div>
 

@@ -26,6 +26,16 @@ import {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+function canEditAdminPlatform(role: AdminRole): boolean {
+  return role === 'founder' || role === 'partner';
+}
+
+function getAdminActorLabel(role: AdminRole): string {
+  if (role === 'partner') return 'أ. سامي';
+  if (role === 'support') return 'الدعم الفني';
+  return 'أ. محمد';
+}
+
 export function adminReviewPaymentOrder(
   state: GameState,
   orderId: string,
@@ -34,13 +44,14 @@ export function adminReviewPaymentOrder(
   note: string,
   now: number
 ): { state: GameState; error?: string } {
-  if (role !== 'founder') {
+  if (!canEditAdminPlatform(role)) {
     return {
       state,
-      error: 'صلاحية الاعتماد أو الرفض أو الاسترداد المالي حصرية لحساب المؤسس (Founder).',
+      error: 'صلاحية الاعتماد أو الرفض أو الاسترداد المالي متاحة لـ أ. محمد و أ. سامي فقط.',
     };
   }
 
+  const reviewerLabel = getAdminActorLabel(role);
   const order = state.paymentOrders.find((o) => o.id === orderId);
   if (!order) return { state, error: 'الطلب غير موجود.' };
 
@@ -56,7 +67,7 @@ export function adminReviewPaymentOrder(
               ...o,
               status: 'approved',
               reviewedAt: now,
-              reviewedBy: 'المؤسس (Founder)',
+              reviewedBy: reviewerLabel,
               note: note.trim() || 'تمت المطابقة البنكية والاعتماد',
             }
           : o
@@ -100,8 +111,8 @@ export function adminReviewPaymentOrder(
           ...next.registration,
           status: 'approved',
           reviewedAt: now,
-          reviewedBy: 'المؤسس (Founder)',
-          reviewNote: note.trim() || 'تمت مراجعة فاتورة الـ 200 ريال وقبول الحساب',
+          reviewedBy: reviewerLabel,
+          reviewNote: note.trim() || 'تمت مراجعة فاتورة التفعيل وقبول الحساب',
         },
       };
       cat = 'admin_adjustment';
@@ -153,7 +164,7 @@ export function adminReviewPaymentOrder(
               ...o,
               status: 'rejected',
               reviewedAt: now,
-              reviewedBy: 'المؤسس (Founder)',
+              reviewedBy: reviewerLabel,
               note: note.trim() || 'مرفوض لعدم مطابقة التحويل',
             }
           : o
@@ -164,8 +175,8 @@ export function adminReviewPaymentOrder(
               ...state.registration,
               status: 'rejected',
               reviewedAt: now,
-              reviewedBy: 'المؤسس (Founder)',
-              reviewNote: note.trim() || 'مرفوض لعدم مطابقة فاتورة الـ 200 ريال',
+              reviewedBy: reviewerLabel,
+              reviewNote: note.trim() || 'مرفوض لعدم مطابقة فاتورة التفعيل',
             },
           }
         : {}),
@@ -186,7 +197,7 @@ export function adminReviewPaymentOrder(
             ...o,
             status: 'refunded',
             reviewedAt: now,
-            reviewedBy: 'المؤسس (Founder)',
+            reviewedBy: reviewerLabel,
             note: note.trim() || 'تم استرداد العملية ماليًا',
           }
         : o
@@ -214,8 +225,8 @@ export function adminReviewPaymentOrder(
       ...next.registration,
       status: 'rejected',
       reviewedAt: now,
-      reviewedBy: 'المؤسس (Founder)',
-      reviewNote: note.trim() || 'تم استرداد رسوم التسجيل (200 ريال)',
+      reviewedBy: reviewerLabel,
+      reviewNote: note.trim() || 'تم استرداد رسوم التسجيل',
     };
   } else {
     next.vipSubscription = { ...next.vipSubscription, active: false };
@@ -243,8 +254,8 @@ export function adminReverseMarketOfferOrTrade(
   reason: string,
   now: number
 ): { state: GameState; error?: string } {
-  if (role !== 'founder') {
-    return { state, error: 'صلاحية إلغاء/عكس صفقات السوق حصرية للمؤسس (Founder).' };
+  if (!canEditAdminPlatform(role)) {
+    return { state, error: 'صلاحية إلغاء/عكس صفقات السوق متاحة لـ أ. محمد و أ. سامي فقط.' };
   }
   const offer = state.market.offers.find((o) => o.id === offerId);
   if (!offer) return { state, error: 'العرض غير موجود.' };
@@ -345,8 +356,8 @@ export function adminToggleMarketFreeze(
   reason: string,
   now: number
 ): { state: GameState; error?: string } {
-  if (role !== 'founder') {
-    return { state, error: 'صلاحية تجميد السوق أو فك التجميد حصرية للمؤسس (Founder).' };
+  if (!canEditAdminPlatform(role)) {
+    return { state, error: 'صلاحية تجميد السوق أو فك التجميد متاحة لـ أ. محمد و أ. سامي فقط.' };
   }
   let next: GameState = {
     ...state,
@@ -373,8 +384,8 @@ export function updateAdminConfig(
   summary: string,
   now: number
 ): { state: GameState; error?: string } {
-  if (role !== 'founder') {
-    return { state, error: 'تعديل الأسعار أو الإعدادات العامة حصري للمؤسس (Founder).' };
+  if (!canEditAdminPlatform(role)) {
+    return { state, error: 'تعديل الأسعار أو الإعدادات العامة متاح لـ أ. محمد و أ. سامي فقط.' };
   }
   let next: GameState = {
     ...state,
@@ -394,8 +405,8 @@ export function updateSupportTicketStatus(
   role: AdminRole,
   now: number
 ): { state: GameState; error?: string } {
-  if (role !== 'founder' && role !== 'support') {
-    return { state, error: 'تغيير حالة التذاكر متاح للدعم الفني أو المؤسس فقط.' };
+  if (role !== 'founder' && role !== 'partner' && role !== 'support') {
+    return { state, error: 'تغيير حالة التذاكر متاح لفريق الإدارة والدعم فقط.' };
   }
   let next: GameState = {
     ...state,
@@ -423,10 +434,10 @@ export function adminReviewPlayerRegistration(
   note: string,
   now: number
 ): { state: GameState; error?: string } {
-  if (role !== 'founder') {
+  if (!canEditAdminPlatform(role)) {
     return {
       state,
-      error: 'مراجعة واعتماد طلبات تسجيل اللاعبين حصرية للمؤسس (Founder) فقط.',
+      error: 'مراجعة واعتماد طلبات تسجيل اللاعبين متاحة لـ أ. محمد و أ. سامي فقط.',
     };
   }
   if (state.registration.status !== 'pending') {
@@ -450,7 +461,7 @@ export function adminReviewPlayerRegistration(
       ...state.registration,
       status: decision === 'approve' ? 'approved' : 'rejected',
       reviewedAt: now,
-      reviewedBy: 'المؤسس (Founder)',
+      reviewedBy: getAdminActorLabel(role),
       reviewNote:
         note.trim() ||
         (decision === 'approve'
@@ -506,7 +517,7 @@ export function buildAdminBackupPayload(
       commanderName: '',
       payloadJson: '',
       state,
-      error: 'النسخ الاحتياطي للبيانات متاح للمؤسس (Founder) فقط.',
+      error: 'النسخ الاحتياطي للبيانات متاح لحساب أ. محمد فقط.',
     };
   }
 
@@ -531,7 +542,7 @@ export function buildAdminBackupPayload(
 
   return {
     label: resolvedLabel,
-    createdBy: 'المؤسس (Founder)',
+    createdBy: 'أ. محمد',
     totalSarApproved,
     commanderName: nextWithAudit.commanderName,
     payloadJson: JSON.stringify(nextWithAudit),
@@ -546,7 +557,7 @@ export function restoreGameStateFromJson(
   fallbackAccountId?: string
 ): { state?: GameState; error?: string } {
   if (role !== 'founder') {
-    return { error: 'استعادة النسخ الاحتياطية حصرية لحساب المؤسس (Founder).' };
+    return { error: 'استعادة النسخ الاحتياطية حصرية لحساب أ. محمد.' };
   }
   try {
     const parsed = JSON.parse(jsonText) as Partial<GameState>;
@@ -632,10 +643,10 @@ export function adminUpdatePlayerAccount(
   role: AdminRole,
   now: number
 ): { state: GameState; error?: string } {
-  if (role !== 'founder') {
+  if (!canEditAdminPlatform(role)) {
     return {
       state,
-      error: 'التعديل الكامل لبيانات حساب اللاعب حصري لحساب المؤسس (Founder).',
+      error: 'التعديل الكامل لبيانات حساب اللاعب متاح لـ أ. محمد و أ. سامي فقط.',
     };
   }
 

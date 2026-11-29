@@ -173,13 +173,13 @@ const ALL_FINANCIAL_CATEGORIES = Object.keys(
 ) as FinancialCategory[];
 
 const ROLE_LABELS: Record<AdminRole, string> = {
-  founder: 'المؤسس (Founder) — صلاحية كاملة',
-  partner: 'الشريك (Partner) — عرض مالي وتقارير فقط',
-  support: 'الدعم الفني (Support) — تذاكر الدعم فقط',
+  founder: 'أ. محمد — صلاحية كاملة',
+  partner: 'أ. سامي — صلاحية الإدارة والتعديل',
+  support: 'الدعم الفني — تذاكر الدعم فقط',
 };
 
 /* -------------------------------------------------------------------------- */
-/*  Admin Governance Dashboard (§67-§77) with Server RBAC & Multi-Player D1   */
+/*  Admin Governance Dashboard with Server RBAC                                */
 /* -------------------------------------------------------------------------- */
 
 export const AdminDashboardView: React.FC<{
@@ -357,8 +357,14 @@ export const AdminDashboardView: React.FC<{
     setConfigDraft(updater);
   };
 
+  const isFounder = adminRole === 'founder';
+  const canEditPlatform = adminRole === 'founder' || adminRole === 'partner';
+  const canViewFinance = adminRole === 'founder' || adminRole === 'partner';
+  const canManageSupport =
+    adminRole === 'founder' || adminRole === 'partner' || adminRole === 'support';
+
   const handleSaveConfigDraft = async (summary: string) => {
-    if (!isFounder || savingConfig) return;
+    if (!canEditPlatform || savingConfig) return;
     setSavingConfig(true);
     setConfigSaveFeedback(null);
     try {
@@ -366,7 +372,7 @@ export const AdminDashboardView: React.FC<{
       if (res !== false) {
         setConfigDirty(false);
         setConfigSaveFeedback({
-          text: 'تم حفظ وسائل الدفع والأسعار في Cloudflare D1 وتفعيلها فورًا لدى اللاعبين.',
+          text: 'تم حفظ وسائل الدفع والأسعار وتفعيلها فورًا لدى اللاعبين.',
         });
       } else {
         setConfigSaveFeedback({
@@ -386,10 +392,6 @@ export const AdminDashboardView: React.FC<{
       setTab('payments');
     }
   }, [adminRole, tab]);
-
-  const isFounder = adminRole === 'founder';
-  const canViewFinance = adminRole === 'founder' || adminRole === 'partner';
-  const canManageSupport = adminRole === 'founder' || adminRole === 'support';
 
   const selectedPlayer = useMemo(
     () => players.find((p) => p.accountId === selectedPlayerId) ?? players[0] ?? null,
@@ -748,7 +750,7 @@ export const AdminDashboardView: React.FC<{
         <PanelHeader
           icon={ShieldCheck}
           title="لوحة الإدارة والحوكمة المالية"
-          subtitle="إدارة السيرفرات، التسجيلات، المدفوعات، الأسعار ووسائل الدفع والخصومات، التقارير المالية، الدعم، والنسخ الاحتياطي للمؤسس."
+          subtitle="إدارة السيرفرات، التسجيلات، المدفوعات، الأسعار ووسائل الدفع والخصومات، التقارير المالية، والدعم الفني."
           rightSlot={
             <div className="flex items-center gap-1 p-1 rounded-xl glass-subpanel overflow-x-auto no-scrollbar max-w-full">
               {navTabs.map((t) => {
@@ -778,13 +780,13 @@ export const AdminDashboardView: React.FC<{
           <div className="space-y-0.5">
             <div className="font-bold text-amber-300 flex items-center gap-1.5">
               <UserCheck className="w-4 h-4" />
-              <span>الجلسة الإدارية الموثقة (D1): {ROLE_LABELS[adminRole]}</span>
+              <span>الجلسة الإدارية الموثقة: {ROLE_LABELS[adminRole]}</span>
             </div>
             <p className="text-[11px] text-slate-300">
               {adminRole === 'founder'
-                ? 'المؤسس يملك صلاحية فتح وإغلاق السيرفرات، اعتماد المدفوعات والتسجيلات، تعديل الأسعار وكلمات مرور اللاعبين، والنسخ الاحتياطي.'
+                ? 'أ. محمد يملك صلاحية كاملة على السيرفرات، اعتماد المدفوعات والتسجيلات، الأسعار، كلمات المرور، والنسخ الاحتياطي.'
                 : adminRole === 'partner'
-                  ? 'الشريك يطّلع على التقارير المالية والمدفوعات واللاعبين للقراءة فقط (دون تعديل أسعار أو اعتماد أو وصول للنسخ الاحتياطي).'
+                  ? 'أ. سامي يملك صلاحية تعديل السيرفرات، اعتماد المدفوعات والتسجيلات، تعديل الأسعار ووسائل الدفع، إدارة اللاعبين والسوق والدعم.'
                   : 'الدعم الفني يطّلع على تذاكر اللاعبين والهويات الأساسية للرد عليها فقط؛ البيانات المالية وإيصالات الدفع محجوبة تلقائيًا من الخادم.'}
             </p>
           </div>
@@ -808,7 +810,7 @@ export const AdminDashboardView: React.FC<{
               className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-300 font-bold flex items-center gap-1.5 disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${busyAction ? 'animate-spin' : ''}`} />
-              <span>تحديث من D1</span>
+              <span>تحديث البيانات</span>
             </button>
 
             <button
@@ -829,20 +831,20 @@ export const AdminDashboardView: React.FC<{
             <div>
               <div className="font-bold text-sm">الوصول مرفوض لصلاحية الدعم الفني</div>
               <p className="text-slate-300 mt-0.5">
-                حساب الدعم الفني (Support) مخصص لإدارة تذاكر اللاعبين فقط ولا يطّلع على التقارير المالية أو المدفوعات أو أسعار المنصة أو النسخ الاحتياطي.
+                حساب الدعم الفني مخصص لإدارة تذاكر اللاعبين فقط ولا يطّلع على التقارير المالية أو المدفوعات أو أسعار المنصة أو النسخ الاحتياطي.
               </p>
             </div>
           </div>
         )}
 
-        {/* Access Guard for Backups (Founder ONLY — strictly blocked for Partner & Support) */}
+        {/* Access Guard for Backups (Founder ONLY) */}
         {tab === 'backups' && !isFounder && canViewFinance && (
           <div className="glass-panel p-6 rounded-2xl border-rose-500/50 flex items-center gap-3 text-xs text-rose-200">
             <Lock className="w-5 h-5 text-rose-400 shrink-0" />
             <div>
-              <div className="font-bold text-sm">النسخ الاحتياطي حصري للمؤسس فقط</div>
+              <div className="font-bold text-sm">الوصول مرفوض</div>
               <p className="text-slate-300 mt-0.5">
-                لا يُسمح للشريك أو الدعم الفني بالوصول إلى النسخ الاحتياطية أو ملفات النظام.
+                هذه الصفحة غير متاحة لهذه الصلاحية.
               </p>
             </div>
           </div>
@@ -901,7 +903,7 @@ export const AdminDashboardView: React.FC<{
                       {srv.note && <span className="text-slate-400">· {srv.note}</span>}
                     </div>
 
-                    {isFounder && (
+                    {canEditPlatform && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <input
                           type="text"
@@ -945,9 +947,9 @@ export const AdminDashboardView: React.FC<{
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {!isFounder ? (
+                    {!canEditPlatform ? (
                       <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-400">
-                        عرض فقط (الشريك)
+                        للعرض فقط
                       </span>
                     ) : (
                       <>
@@ -980,7 +982,7 @@ export const AdminDashboardView: React.FC<{
               ))}
             </div>
 
-            {isFounder && (
+            {canEditPlatform && (
               <form
                 onSubmit={handleAddServer}
                 className="glass-panel p-4 rounded-2xl border-slate-700/60 flex flex-wrap items-end gap-3"
@@ -1033,7 +1035,7 @@ export const AdminDashboardView: React.FC<{
         {tab === 'payments' && canViewFinance && (
           <div className="space-y-4 text-xs">
             {/* Shared Review Note Input */}
-            {isFounder && (
+            {canEditPlatform && (
               <div className="glass-panel p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
                 <div className="text-slate-200 font-semibold">
                   ملاحظة المراجعة الإدارية (تُطبق عند اعتماد أو رفض أو استرداد أي طلب أدناه):
@@ -1048,7 +1050,7 @@ export const AdminDashboardView: React.FC<{
               </div>
             )}
 
-            {/* Player Registration Approval List (All Players in D1) */}
+            {/* Player Registration Approval List */}
             <div className="glass-panel p-4 rounded-2xl border-amber-500/40 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1056,7 +1058,7 @@ export const AdminDashboardView: React.FC<{
                     طلبات تسجيل اللاعبين الجديدة (رسوم التفعيل {adminConfig.registrationFeeSar || 200} ريال)
                   </div>
                   <div className="text-[11px] text-slate-400 mt-0.5">
-                    تُعرض جميع الحسابات المسجلة من Cloudflare D1، ويُسمح للاعب بدخول المدينة فقط بعد اعتماد المؤسس.
+                    تُعرض جميع الحسابات المسجلة، ويُسمح للاعب بدخول المدينة فقط بعد اعتماد الطلب.
                   </div>
                 </div>
 
@@ -1144,9 +1146,9 @@ export const AdminDashboardView: React.FC<{
 
                         {reg.status === 'pending' && (
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            {!isFounder ? (
+                            {!canEditPlatform ? (
                               <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-400">
-                                عرض فقط (الشريك)
+                                للعرض فقط
                               </span>
                             ) : (
                               <>
@@ -1184,7 +1186,7 @@ export const AdminDashboardView: React.FC<{
                   طلبات الدفع والشحن عبر المنصة ({filteredPaymentOrders.length} / {allPaymentOrders.length})
                 </div>
                 <div className="text-slate-400 mt-0.5">
-                  تظهر طلبات جميع اللاعبين بحالة «قيد المراجعة» ولا يضاف رصيد الجواهر أو الاشتراكات إلا بعد اعتماد المؤسس وحفظه في D1.
+                  تظهر طلبات جميع اللاعبين بحالة «قيد المراجعة» ولا يضاف رصيد الجواهر أو الاشتراكات إلا بعد الاعتماد.
                 </div>
               </div>
               <select
@@ -1237,9 +1239,9 @@ export const AdminDashboardView: React.FC<{
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {!isFounder ? (
+                      {!canEditPlatform ? (
                         <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-400">
-                          عرض فقط (الشريك)
+                          للعرض فقط
                         </span>
                       ) : ord.status === 'pending' ? (
                         <>
@@ -1310,7 +1312,7 @@ export const AdminDashboardView: React.FC<{
 
             {filteredPlayers.length === 0 ? (
               <div className="glass-panel p-8 rounded-2xl text-center text-slate-400">
-                لا توجد حسابات لاعبين مسجلة مطابقة للبحث في D1 حاليًا.
+                لا توجد حسابات لاعبين مسجلة مطابقة للبحث حاليًا.
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1408,7 +1410,7 @@ export const AdminDashboardView: React.FC<{
                             </span>
                           </div>
                           <div className="glass-subpanel p-2.5 rounded-xl">
-                            <span className="text-slate-400 block">آخر تحديث في D1</span>
+                            <span className="text-slate-400 block">آخر تحديث</span>
                             <span className="text-slate-100 font-semibold">
                               {formatKsaDateTime(selectedPlayer.updatedAt)}
                             </span>
@@ -1441,7 +1443,7 @@ export const AdminDashboardView: React.FC<{
                         )}
                       </div>
 
-                      {isFounder && (
+                      {canEditPlatform && (
                         <PlayerAccountEditorCard
                           player={selectedPlayer}
                           adminConfig={adminConfig}
@@ -1451,8 +1453,8 @@ export const AdminDashboardView: React.FC<{
                         />
                       )}
 
-                      {/* Founder-Only Manual Password Reset */}
-                      {isFounder && (
+                      {/* Admin Manual Password Reset */}
+                      {canEditPlatform && (
                         <form
                           onSubmit={async (e) => {
                             e.preventDefault();
@@ -1494,10 +1496,10 @@ export const AdminDashboardView: React.FC<{
                               <KeyRound className="w-4 h-4" />
                               <span>تعديل كلمة مرور اللاعب يدويًا (بدل البريد التلقائي)</span>
                             </h4>
-                            <span className="text-[10px] text-slate-400">حصري للمؤسس</span>
+                            <span className="text-[10px] text-slate-400">صلاحية إدارية</span>
                           </div>
                           <p className="text-[11px] text-slate-300 leading-relaxed">
-                            عند نسيان اللاعب لكلمة مروره وتواصله معك، عيّن له كلمة مرور جديدة هنا ليتم حفظها مشفرة في Cloudflare D1 وإغلاق أي جلسات قديمة له فورًا.
+                            عند نسيان اللاعب لكلمة مروره وتواصله معك، عيّن له كلمة مرور جديدة هنا ليتم حفظها مشفرة وإغلاق أي جلسات قديمة له فورًا.
                           </p>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1534,7 +1536,7 @@ export const AdminDashboardView: React.FC<{
                               className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold flex items-center gap-1.5"
                             >
                               <KeyRound className="w-4 h-4" />
-                              <span>{resettingPassword ? 'جارٍ الحفظ في D1...' : 'حفظ كلمة المرور الجديدة'}</span>
+                              <span>{resettingPassword ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور الجديدة'}</span>
                             </button>
                           </div>
 
@@ -1955,7 +1957,7 @@ export const AdminDashboardView: React.FC<{
                   </select>
                 )}
 
-                {isFounder && selectedPlayer && (
+                {canEditPlatform && selectedPlayer && (
                   <button
                     type="button"
                     disabled={busyAction}
@@ -2020,7 +2022,7 @@ export const AdminDashboardView: React.FC<{
                         </div>
                       </div>
 
-                      {isFounder && offer.status !== 'admin_cancelled' && (
+                      {canEditPlatform && offer.status !== 'admin_cancelled' && (
                         <button
                           type="button"
                           disabled={busyAction}
@@ -2055,12 +2057,12 @@ export const AdminDashboardView: React.FC<{
                     صفحة الأسعار الشاملة ووسائل الدفع والخصومات
                   </h3>
                   <p className="text-slate-400 mt-0.5">
-                    {isFounder
+                    {canEditPlatform
                       ? 'عدّل أسعار جميع المنتجات (التسجيل، باقات الجواهر، الاشتراكات، الدروع، التسريع، السوق) وحدد وسائل الدفع وبيانات التحويل لتظهر فورًا في اللعبة.'
-                      : 'صلاحية الشريك: اطلاع للقراءة فقط على الأسعار ووسائل الدفع المعتمدة من المؤسس (تتحدث تلقائيًا من D1).'}
+                      : 'اطلاع للقراءة فقط على الأسعار ووسائل الدفع المعتمدة.'}
                   </p>
                 </div>
-                {isFounder ? (
+                {canEditPlatform ? (
                   <div className="flex flex-wrap items-center gap-2">
                     {configDirty && (
                       <>
@@ -2091,12 +2093,12 @@ export const AdminDashboardView: React.FC<{
                       }
                       className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold shadow"
                     >
-                      {savingConfig || busyAction ? 'جارٍ الحفظ في D1...' : 'حفظ وتطبيق جميع الأسعار'}
+                      {savingConfig || busyAction ? 'جارٍ الحفظ...' : 'حفظ وتطبيق جميع الأسعار'}
                     </button>
                   </div>
                 ) : (
                   <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-semibold">
-                    عرض فقط (الشريك)
+                    للعرض فقط
                   </span>
                 )}
               </div>
@@ -2125,12 +2127,12 @@ export const AdminDashboardView: React.FC<{
                       أدخل بيانات التحويل ونسبة الخصم ثم اضغط حفظ لتظهر فورًا للاعبين عند الشحن أو التسجيل
                     </span>
                   </div>
-                  {isFounder && (
+                  {canEditPlatform && (
                     <button
                       type="button"
                       disabled={savingConfig || busyAction}
                       onClick={() =>
-                        void handleSaveConfigDraft('حفظ وتحديث بيانات وسائل الدفع في D1')
+                        void handleSaveConfigDraft('حفظ وتحديث بيانات وسائل الدفع')
                       }
                       className="min-h-[38px] px-4 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-[11px]"
                     >
@@ -2198,7 +2200,7 @@ export const AdminDashboardView: React.FC<{
                           </div>
                           <button
                             type="button"
-                            disabled={!isFounder}
+                            disabled={!canEditPlatform}
                             onClick={() =>
                               updateConfigDraft((p) => {
                                 const currentPm = p.paymentMethods?.[mId] ?? fallbackPm;
@@ -2235,7 +2237,7 @@ export const AdminDashboardView: React.FC<{
                               min={0}
                               max={90}
                               step="0.5"
-                              disabled={!isFounder}
+                              disabled={!canEditPlatform}
                               value={pm.discountPct}
                               onChange={(e) => {
                                 const val = Math.max(
@@ -2276,7 +2278,7 @@ export const AdminDashboardView: React.FC<{
                               </label>
                               <input
                                 type="text"
-                                disabled={!isFounder}
+                                disabled={!canEditPlatform}
                                 value={pm.bankOrNetwork ?? ''}
                                 onChange={(e) => updatePmField('bankOrNetwork', e.target.value)}
                                 placeholder={mId === 'binance' ? 'TRC20 / Binance Pay' : 'مثال: مصرف الراجحي'}
@@ -2289,7 +2291,7 @@ export const AdminDashboardView: React.FC<{
                               </label>
                               <input
                                 type="text"
-                                disabled={!isFounder}
+                                disabled={!canEditPlatform}
                                 value={pm.accountTitle ?? ''}
                                 onChange={(e) => updatePmField('accountTitle', e.target.value)}
                                 placeholder="الاسم الظاهر للمحول..."
@@ -2302,7 +2304,7 @@ export const AdminDashboardView: React.FC<{
                               </label>
                               <input
                                 type="text"
-                                disabled={!isFounder}
+                                disabled={!canEditPlatform}
                                 value={pm.accountNumber ?? ''}
                                 onChange={(e) => updatePmField('accountNumber', e.target.value)}
                                 placeholder={mId === 'binance' ? 'Pay ID' : 'رقم الحساب أو الجوال...'}
@@ -2315,7 +2317,7 @@ export const AdminDashboardView: React.FC<{
                               </label>
                               <input
                                 type="text"
-                                disabled={!isFounder}
+                                disabled={!canEditPlatform}
                                 value={pm.ibanOrAddress ?? ''}
                                 onChange={(e) => updatePmField('ibanOrAddress', e.target.value)}
                                 placeholder={mId === 'binance' ? 'عنوان USDT...' : 'SA...'}
@@ -2329,7 +2331,7 @@ export const AdminDashboardView: React.FC<{
                             </label>
                             <input
                               type="url"
-                              disabled={!isFounder}
+                              disabled={!canEditPlatform}
                               value={pm.paymentLink ?? ''}
                               onChange={(e) => updatePmField('paymentLink', e.target.value)}
                               placeholder="https://..."
@@ -2342,7 +2344,7 @@ export const AdminDashboardView: React.FC<{
                             </label>
                             <input
                               type="text"
-                              disabled={!isFounder}
+                              disabled={!canEditPlatform}
                               value={pm.instructions ?? ''}
                               onChange={(e) => updatePmField('instructions', e.target.value)}
                               placeholder="مثال: أرفق صورة الإيصال واكتب رقم المرجع بعد التحويل..."
@@ -2367,7 +2369,7 @@ export const AdminDashboardView: React.FC<{
                     <input
                       type="number"
                       min={0}
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.registrationFeeSar}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2383,7 +2385,7 @@ export const AdminDashboardView: React.FC<{
                     <input
                       type="number"
                       min={0}
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.hakimPriceSar}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2399,7 +2401,7 @@ export const AdminDashboardView: React.FC<{
                     <input
                       type="number"
                       min={1}
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.hakimDurationDays}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2416,7 +2418,7 @@ export const AdminDashboardView: React.FC<{
                       type="number"
                       step="0.5"
                       min={0}
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.vipPriceSar}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2433,7 +2435,7 @@ export const AdminDashboardView: React.FC<{
                       type="number"
                       step="0.5"
                       min={0}
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.vipPriceUsd}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2449,7 +2451,7 @@ export const AdminDashboardView: React.FC<{
                     <input
                       type="number"
                       min={1}
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.vipDurationDays}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2474,7 +2476,7 @@ export const AdminDashboardView: React.FC<{
                     <div key={pack.id} className="glass-subpanel p-3 rounded-xl space-y-2">
                       <input
                         type="text"
-                        disabled={!isFounder}
+                        disabled={!canEditPlatform}
                         value={pack.name}
                         onChange={(e) =>
                           updateConfigDraft((p) => ({
@@ -2491,7 +2493,7 @@ export const AdminDashboardView: React.FC<{
                           <label className="block text-[10px] text-slate-400 mb-0.5">الأساسي</label>
                           <input
                             type="number"
-                            disabled={!isFounder}
+                            disabled={!canEditPlatform}
                             value={pack.baseGems}
                             onChange={(e) =>
                               updateConfigDraft((p) => ({
@@ -2510,7 +2512,7 @@ export const AdminDashboardView: React.FC<{
                           <label className="block text-[10px] text-slate-400 mb-0.5">الإضافي</label>
                           <input
                             type="number"
-                            disabled={!isFounder}
+                            disabled={!canEditPlatform}
                             value={pack.bonusGems}
                             onChange={(e) =>
                               updateConfigDraft((p) => ({
@@ -2530,7 +2532,7 @@ export const AdminDashboardView: React.FC<{
                           <input
                             type="number"
                             step="0.5"
-                            disabled={!isFounder}
+                            disabled={!canEditPlatform}
                             value={pack.priceSar}
                             onChange={(e) =>
                               updateConfigDraft((p) => ({
@@ -2563,7 +2565,7 @@ export const AdminDashboardView: React.FC<{
                       <label className="block text-[10px] text-sky-300 mb-1">{pkg.name}</label>
                       <input
                         type="number"
-                        disabled={!isFounder}
+                        disabled={!canEditPlatform}
                         value={configDraft.shieldPricesGems[pkg.id]}
                         onChange={(e) =>
                           updateConfigDraft((p) => ({
@@ -2585,7 +2587,7 @@ export const AdminDashboardView: React.FC<{
                     <label className="block text-slate-300 mb-1">تعزيز الهجوم +10% (جوهرة)</label>
                     <input
                       type="number"
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.attackBoostGems}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2600,7 +2602,7 @@ export const AdminDashboardView: React.FC<{
                     <label className="block text-slate-300 mb-1">تعزيز الدفاع +10% (جوهرة)</label>
                     <input
                       type="number"
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.defenseBoostGems}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2615,7 +2617,7 @@ export const AdminDashboardView: React.FC<{
                     <label className="block text-slate-300 mb-1">الإنهاء الفوري (لكل 3 د)</label>
                     <input
                       type="number"
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.instantFinishGemsPerBlock}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2630,7 +2632,7 @@ export const AdminDashboardView: React.FC<{
                     <label className="block text-slate-300 mb-1">تسريع المسيرة (/دقيقة)</label>
                     <input
                       type="number"
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.marchSpeedUpGemsPerMin}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2651,7 +2653,7 @@ export const AdminDashboardView: React.FC<{
                         <div className="text-[10px] text-slate-400">{SPEEDUP_CARDS_META[tier].name}</div>
                         <input
                           type="number"
-                          disabled={!isFounder}
+                          disabled={!canEditPlatform}
                           value={configDraft.speedUpGemCosts[tier]}
                           onChange={(e) =>
                             updateConfigDraft((p) => ({
@@ -2677,7 +2679,7 @@ export const AdminDashboardView: React.FC<{
                     <label className="block text-slate-300 mb-1">عمولة السوق (%)</label>
                     <input
                       type="number"
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.marketFeePct}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({ ...p, marketFeePct: Number(e.target.value) || 0 }))
@@ -2689,7 +2691,7 @@ export const AdminDashboardView: React.FC<{
                     <label className="block text-slate-300 mb-1">معامل نقاط التجارة (/100 جوهرة صافية)</label>
                     <input
                       type="number"
-                      disabled={!isFounder}
+                      disabled={!canEditPlatform}
                       value={configDraft.tradePointsPer100NetGems}
                       onChange={(e) =>
                         updateConfigDraft((p) => ({
@@ -2723,7 +2725,7 @@ export const AdminDashboardView: React.FC<{
                           </span>
                           <button
                             type="button"
-                            disabled={!isFounder}
+                            disabled={!canEditPlatform}
                             onClick={() =>
                               updateConfigDraft((p) => ({
                                 ...p,
@@ -2754,7 +2756,7 @@ export const AdminDashboardView: React.FC<{
                             <input
                               type="number"
                               step="0.1"
-                              disabled={!isFounder}
+                              disabled={!canEditPlatform}
                               value={rb.referencePrice}
                               onChange={(e) => {
                                 const ref = Math.max(0.1, Number(e.target.value) || 1);
@@ -2771,7 +2773,7 @@ export const AdminDashboardView: React.FC<{
                               }}
                               className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-amber-300 font-bold"
                             />
-                            {isFounder && (
+                            {canEditPlatform && (
                               <button
                                 type="button"
                                 title="ضبط الحدود تلقائيًا 70% – 150% من المرجعي"
@@ -2805,7 +2807,7 @@ export const AdminDashboardView: React.FC<{
                             <input
                               type="number"
                               step="0.1"
-                              disabled={!isFounder}
+                              disabled={!canEditPlatform}
                               value={rb.min}
                               onChange={(e) =>
                                 updateConfigDraft((p) => ({
@@ -2827,7 +2829,7 @@ export const AdminDashboardView: React.FC<{
                             <input
                               type="number"
                               step="0.1"
-                              disabled={!isFounder}
+                              disabled={!canEditPlatform}
                               value={rb.max}
                               onChange={(e) =>
                                 updateConfigDraft((p) => ({
@@ -2861,7 +2863,7 @@ export const AdminDashboardView: React.FC<{
                       <span>كلمات مرور الصلاحيات الإدارية (كلمة سر مستقلة لكل دور)</span>
                     </h4>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      لكل صلاحية كلمة مرور خاصة ومعزولة لا تعمل مع أي دور آخر. تغيير كلمة مرور الشريك أو الدعم ينهي جلساته المفتوحة فورًا.
+                      لكل صلاحية كلمة مرور خاصة ومعزولة لا تعمل مع أي دور آخر. تغيير كلمة مرور أ. سامي أو الدعم الفني ينهي جلساته المفتوحة فورًا.
                     </p>
                   </div>
                 </div>
@@ -2900,9 +2902,9 @@ export const AdminDashboardView: React.FC<{
                             }`}
                           >
                             {source === 'database'
-                              ? 'مخصصة في D1'
+                              ? 'مخصصة ومحفوظة'
                               : source === 'env_secret'
-                                ? 'متغير الخادم'
+                                ? 'إعدادات الخادم'
                                 : 'غير مهيأة'}
                           </span>
                         </div>
@@ -3013,9 +3015,9 @@ export const AdminDashboardView: React.FC<{
                                 });
                               }}
                               className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-[11px]"
-                              title="الرجوع إلى كلمة المرور المضبوطة في Cloudflare Secrets"
+                              title="الرجوع إلى كلمة المرور الافتراضية في إعدادات الخادم"
                             >
-                              إعادة للـ Secret
+                              إعادة للافتراضي
                             </button>
                           )}
                         </div>
@@ -3179,10 +3181,10 @@ export const AdminDashboardView: React.FC<{
                 <div>
                   <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
                     <HardDriveDownload className="w-4 h-4" />
-                    <span>النسخ الاحتياطي السحابي للسيرفرات في D1 (حصري للمؤسس)</span>
+                    <span>النسخ الاحتياطي السحابي للسيرفرات (حصري لـ أ. محمد)</span>
                   </h3>
                   <p className="text-[11px] text-slate-300 mt-1">
-                    تُحفظ النسخ الاحتياطية على مستوى السيرفر بالكامل داخل Cloudflare D1 شاملة إعدادات السيرفر وتقدم جميع لاعبيه، ويمكن استعادتها أو تصديرها في أي وقت.
+                    تُحفظ النسخ الاحتياطية على مستوى السيرفر بالكامل شاملة إعدادات السيرفر وتقدم جميع لاعبيه، ويمكن استعادتها أو تصديرها في أي وقت.
                   </p>
                 </div>
 
@@ -3227,13 +3229,13 @@ export const AdminDashboardView: React.FC<{
                             ?.name ?? selectedBackupServerId;
                     setBackupLabel('');
                     setBackupFeedback(
-                      `تم إنشاء وحفظ النسخة الاحتياطية للسيرفر (${srvLabel}) في D1.`
+                      `تم إنشاء وحفظ النسخة الاحتياطية للسيرفر (${srvLabel}) بنجاح.`
                     );
                   }}
                   className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold flex items-center gap-1.5"
                 >
                   <Archive className="w-4 h-4" />
-                  <span>إنشاء نسخة للسيرفر في D1</span>
+                  <span>إنشاء نسخة للسيرفر</span>
                 </button>
                 <button
                   type="button"
@@ -3309,7 +3311,7 @@ export const AdminDashboardView: React.FC<{
                         }).then((ok) => {
                           if (ok) {
                             setBackupFeedback(
-                              `تمت استعادة السيرفر من الملف "${file.name}" إلى D1 بنجاح.`
+                              `تمت استعادة السيرفر من الملف "${file.name}" بنجاح.`
                             );
                           }
                         });
@@ -3332,14 +3334,14 @@ export const AdminDashboardView: React.FC<{
             <div className="glass-panel rounded-2xl overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-700/45 flex items-center justify-between">
                 <span className="font-bold text-slate-100">
-                  سجل النسخ الاحتياطية في D1 ({backupSnapshots.length})
+                  سجل النسخ الاحتياطية ({backupSnapshots.length})
                 </span>
                 <span className="text-[11px] text-slate-400">الحد الأقصى 15 نسخة محفوظة</span>
               </div>
 
               {backupSnapshots.length === 0 ? (
                 <div className="p-8 text-center text-slate-400">
-                  لم يتم إنشاء أي نسخة احتياطية في D1 بعد. اضغط «إنشاء نسخة للسيرفر في D1» لحفظ لقطة فورية كاملة.
+                  لم يتم إنشاء أي نسخة احتياطية بعد. اضغط «إنشاء نسخة للسيرفر» لحفظ لقطة فورية كاملة.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-800/70">
@@ -3384,7 +3386,7 @@ export const AdminDashboardView: React.FC<{
                               void onRestoreBackupSnapshot({ backupId: snap.id }).then((ok) => {
                                 if (ok) {
                                   setBackupFeedback(
-                                    `تمت استعادة النسخة الاحتياطية ${snap.id} بالكامل إلى D1.`
+                                    `تمت استعادة النسخة الاحتياطية ${snap.id} بالكامل بنجاح.`
                                   );
                                 }
                               });
