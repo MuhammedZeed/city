@@ -1697,7 +1697,7 @@ export default function App() {
   // Player Registration, Login & Server Gate
   if (!authToken || state.registration.status !== 'approved' || !isServerOpen) {
     return (
-      <div className="relative min-h-[100dvh] w-screen overflow-hidden bg-[#060B17]">
+      <div className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#060B17]">
         <PlayerAuthScreen
           state={state}
           authToken={authToken}
