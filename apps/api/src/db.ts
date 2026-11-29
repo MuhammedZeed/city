@@ -1459,11 +1459,11 @@ export async function adminResetPlayerPassword(
     now: number;
   }
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  if (params.actorRole !== 'founder') {
+  if (params.actorRole !== 'founder' && params.actorRole !== 'partner') {
     return {
       ok: false,
       status: 403,
-      error: 'تعديل كلمة مرور اللاعبين يدويًا حصري للمؤسس (Founder) فقط.',
+      error: 'تعديل كلمة مرور اللاعبين يدويًا متاح لـ أ. محمد و أ. سامي فقط.',
     };
   }
 
@@ -1481,10 +1481,11 @@ export async function adminResetPlayerPassword(
   try {
     const parsed = JSON.parse(stateRow.state_json) as JsonObject;
     const prevAudit = asArray(parsed.adminAuditLogs);
+    const actorName = params.actorRole === 'partner' ? 'أ. سامي' : 'أ. محمد';
     const auditEntry: JsonObject = {
       id: generateId('aud'),
-      actorRole: 'founder',
-      actorName: 'المؤسس (Founder)',
+      actorRole: params.actorRole,
+      actorName,
       action: 'تعديل كلمة مرور اللاعب يدويًا',
       details: `تم تعيين كلمة مرور جديدة للحساب ${params.accountId} وإنهاء الجلسات السابقة`,
       createdAt: params.now,
@@ -2117,13 +2118,6 @@ export async function adminSavePlayerState(
   | { ok: false; status: number; error: string }
 > {
   const role = params.role ?? 'founder';
-  if (role === 'partner') {
-    return {
-      ok: false,
-      status: 403,
-      error: 'حساب الشريك للعرض المالي والتقارير فقط ولا يملك صلاحية التعديل.',
-    };
-  }
 
   const adminConfig = await ensurePlatformConfig(db, params.now);
   const player = await findPlayerById(db, params.accountId);
@@ -2307,14 +2301,14 @@ export async function verifyAdminRolePassword(
   if (!res.configured) {
     const roleLabel =
       params.role === 'founder'
-        ? 'المؤسس (Founder)'
+        ? 'أ. محمد'
         : params.role === 'partner'
-          ? 'الشريك (Partner)'
-          : 'الدعم الفني (Support)';
+          ? 'أ. سامي'
+          : 'الدعم الفني';
     return {
       ok: false,
       status: 503,
-      error: `كلمة مرور صلاحية ${roleLabel} غير مهيأة بعد. يجب على المؤسس تعيين كلمة مرور مستقلة لهذه الصلاحية أو إضافتها في Cloudflare Secrets.`,
+      error: `كلمة مرور صلاحية ${roleLabel} غير مهيأة بعد. يجب على أ. محمد تعيين كلمة مرور مستقلة لهذه الصلاحية أو إضافتها في إعدادات الخادم.`,
     };
   }
   if (!res.matched) {

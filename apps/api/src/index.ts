@@ -1493,9 +1493,9 @@ export default {
               { Allow: 'PUT, OPTIONS' }
             );
           }
-          if (role !== 'founder') {
+          if (role !== 'founder' && role !== 'partner') {
             return jsonResponse(
-              { ok: false, error: 'تعديل الإعدادات العامة حصري للمؤسس.' },
+              { ok: false, error: 'تعديل الإعدادات العامة متاح لحسابات الإدارة فقط.' },
               403,
               corsHeaders
             );
@@ -1528,7 +1528,7 @@ export default {
         if (path === '/api/admin/credentials') {
           if (role !== 'founder') {
             return jsonResponse(
-              { ok: false, error: 'إدارة كلمات مرور الصلاحيات حصرية للمؤسس (Founder) فقط.' },
+              { ok: false, error: 'إدارة كلمات مرور الصلاحيات حصرية لحساب أ. محمد فقط.' },
               403,
               corsHeaders
             );
@@ -1591,7 +1591,7 @@ export default {
         if (path === '/api/admin/backups') {
           if (role !== 'founder') {
             return jsonResponse(
-              { ok: false, error: 'النسخ الاحتياطي حصري للمؤسس (Founder) فقط.' },
+              { ok: false, error: 'النسخ الاحتياطي حصري لحساب أ. محمد فقط.' },
               403,
               corsHeaders
             );
@@ -1610,7 +1610,7 @@ export default {
             const createdBy =
               typeof body?.createdBy === 'string' && body.createdBy.trim()
                 ? body.createdBy.trim()
-                : 'المؤسس (Founder)';
+                : 'أ. محمد';
             const payloadJson =
               typeof body?.payloadJson === 'string' ? body.payloadJson : '';
 
@@ -1693,7 +1693,7 @@ export default {
           }
           if (role !== 'founder') {
             return jsonResponse(
-              { ok: false, error: 'استعادة النسخ الاحتياطية حصرية للمؤسس (Founder) فقط.' },
+              { ok: false, error: 'استعادة النسخ الاحتياطية حصرية لحساب أ. محمد فقط.' },
               403,
               corsHeaders
             );
@@ -1742,7 +1742,7 @@ export default {
           }
           if (role !== 'founder') {
             return jsonResponse(
-              { ok: false, error: 'حذف النسخ الاحتياطية حصري للمؤسس (Founder) فقط.' },
+              { ok: false, error: 'حذف النسخ الاحتياطية حصري لحساب أ. محمد فقط.' },
               403,
               corsHeaders
             );
@@ -1768,9 +1768,9 @@ export default {
               { Allow: 'POST, OPTIONS' }
             );
           }
-          if (role !== 'founder') {
+          if (role !== 'founder' && role !== 'partner') {
             return jsonResponse(
-              { ok: false, error: 'تعديل كلمة مرور اللاعبين يدويًا حصري للمؤسس (Founder) فقط.' },
+              { ok: false, error: 'تعديل كلمة مرور اللاعبين يدويًا متاح لـ أ. محمد و أ. سامي فقط.' },
               403,
               corsHeaders
             );
