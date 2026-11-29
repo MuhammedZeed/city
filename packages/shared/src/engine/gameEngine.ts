@@ -834,10 +834,10 @@ export function appendAuditLog(
 ): GameState {
   const actorName =
     actorRole === 'founder'
-      ? 'المؤسس (Founder)'
+      ? 'أ. محمد'
       : actorRole === 'partner'
-        ? 'الشريك (Partner)'
-        : 'الدعم الفني (Support)';
+        ? 'أ. سامي'
+        : 'الدعم الفني';
   return {
     ...state,
     adminAuditLogs: [
