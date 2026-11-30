@@ -4,6 +4,8 @@ import {
   AdminRole,
   AdminRoleCredentialStatus,
   CoopQuestLiveStatus,
+  GameGraphicAssetKey,
+  GameGraphicOverrideMeta,
   GameServerConfig,
   GameState,
   PaymentOrder,
@@ -43,6 +45,12 @@ export const API_ENDPOINTS = {
   adminCredentials: '/api/admin/credentials',
   adminBackups: '/api/admin/backups',
   adminBackupRestore: '/api/admin/backups/restore',
+  // مسارات ملفات الجرافيك والتطوير والصيانة
+  graphicByKey: (assetKey: string, version?: number) =>
+    `/api/graphics/${encodeURIComponent(assetKey)}${version ? `?v=${version}` : ''}`,
+  adminGraphicByKey: (assetKey: string) =>
+    `/api/admin/graphics/${encodeURIComponent(assetKey)}`,
+
   adminPlayerState: (accountId: string) =>
     `/api/admin/players/${encodeURIComponent(accountId)}/state`,
   adminPlayerPassword: (accountId: string) =>
@@ -205,5 +213,13 @@ export interface AdminBackupRestoreResponse {
 export interface AdminCredentialsResponse {
   ok: true;
   credentials: AdminRoleCredentialStatus[];
+  serverTimeUtc: number;
+}
+
+export interface AdminGraphicUpdateResponse {
+  ok: true;
+  assetKey: GameGraphicAssetKey;
+  override: GameGraphicOverrideMeta | null;
+  adminConfig: AdminConfig;
   serverTimeUtc: number;
 }

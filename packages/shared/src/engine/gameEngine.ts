@@ -210,6 +210,7 @@ export function cloneAdminConfig(cfg: AdminConfig): AdminConfig {
       natural_gas: { ...cfg.resourcePriceBounds.natural_gas },
     },
     monthlyRewards: cfg.monthlyRewards.map((d) => ({ ...d })),
+    graphicOverrides: cfg.graphicOverrides ? { ...cfg.graphicOverrides } : {},
   };
 }
 
@@ -581,6 +582,9 @@ export function hydrateLoadedState(
             monthlyRewards: isLegacyPlateauMonthlyRewards(savedCfg.monthlyRewards)
               ? cloneAdminConfig(DEFAULT_ADMIN_CONFIG).monthlyRewards
               : savedCfg.monthlyRewards,
+            graphicOverrides: savedCfg.graphicOverrides
+              ? { ...savedCfg.graphicOverrides }
+              : {},
           }
         : cloneAdminConfig(DEFAULT_ADMIN_CONFIG),
       selectedServerId:

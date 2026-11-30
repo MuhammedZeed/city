@@ -189,6 +189,50 @@ export interface AdminRoleCredentialStatus {
   updatedAt: number | null;
 }
 
+export type GameGraphicAssetKey =
+  | 'building_hq'
+  | 'building_warehouse'
+  | 'building_farm'
+  | 'building_sawmill'
+  | 'building_iron_mine'
+  | 'building_research_center'
+  | 'building_barracks'
+  | 'building_fortifications'
+  | 'building_hospital'
+  | 'building_alliance_center'
+  | 'building_seaport'
+  | 'building_offshore_rig'
+  | 'city_urban_base'
+  | 'world_map_terrain'
+  | 'login_hero'
+  | 'commander_avatar'
+  | 'free_advisor_portrait'
+  | 'smart_advisor_portrait';
+
+export type GameGraphicCategory = 'buildings' | 'maps' | 'characters';
+
+export interface GameGraphicAssetMeta {
+  key: GameGraphicAssetKey;
+  title: string;
+  category: GameGraphicCategory;
+  defaultPath: string;
+  recommendedSize: string;
+  maxCompressDim: number;
+  preserveAlpha?: boolean;
+  usageNote: string;
+}
+
+export interface GameGraphicOverrideMeta {
+  assetKey: GameGraphicAssetKey;
+  version: number;
+  mime: string;
+  width?: number;
+  height?: number;
+  byteSize: number;
+  updatedBy: string;
+  updatedAt: number;
+}
+
 export interface ResourceBundle {
   wheat: number;
   wood: number;
@@ -474,6 +518,7 @@ export interface AdminConfig {
   resourcePriceBounds: Record<MarketResourceId, MarketPriceBounds>;
   monthlyRewards: MonthlyRewardDayConfig[];
   notificationsEnabled: boolean;
+  graphicOverrides?: Partial<Record<GameGraphicAssetKey, GameGraphicOverrideMeta>>;
 }
 
 export interface PaymentOrder {

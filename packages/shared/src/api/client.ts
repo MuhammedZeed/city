@@ -1,4 +1,5 @@
-import { GameState } from '../types/game';
+import { AdminConfig, GameGraphicAssetKey, GameState } from '../types/game';
+import { API_ENDPOINTS, AdminGraphicUpdateResponse } from './contracts';
 
 export const DEFAULT_API_BASE_URL = 'https://enginora-city-api.mohastore32.workers.dev';
 
@@ -224,5 +225,151 @@ export function stripInlineReceiptPreviews(state: GameState): GameState {
     registration: reg,
     paymentOrders,
   };
+}
+
+export function resolveGameGraphicUrl(
+  assetKey: GameGraphicAssetKey,
+  defaultSrc: string,
+  adminConfig?: AdminConfig | null,
+  baseUrl?: string
+): string {
+  const meta = adminConfig?.graphicOverrides?.[assetKey];
+  if (meta && typeof meta.version === 'number' && Number.isFinite(meta.version) && meta.version > 0) {
+    const resolvedBase = resolveApiBaseUrl(baseUrl);
+    return `${resolvedBase}${API_ENDPOINTS.graphicByKey(assetKey, meta.version)}`;
+  }
+  return defaultSrc;
+}
+
+export async function compressGraphicAssetFile(
+  file: File,
+  opts: { maxDim?: number; preserveAlpha?: boolean } = {}
+): Promise<{
+  dataUrl: string;
+  mime: string;
+  width: number;
+  height: number;
+  byteSize: number;
+}> {
+  const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+  if (!allowed.includes(file.type)) {
+    throw new Error('صيغة الصورة غير مدعومة — يُسمح فقط بصور PNG أو JPG أو WEBP.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('حجم الصورة يتجاوز الحد الأقصى المسموح للرفع (10MB).');
+  }
+
+  const rawUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.readAsDataURL(file);
+  });
+
+  const maxDim = Math.max(256, Math.min(2048, opts.maxDim ?? 1280));
+  const keepPng = Boolean(opts.preserveAlpha) && file.type === 'image/png';
+
+  return await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('تعذر معالجة ملف الصورة المختار.'));
+    img.onload = () => {
+      const naturalW = img.naturalWidth || img.width || 512;
+      const naturalH = img.naturalHeight || img.height || 512;
+      let scale = Math.min(1, maxDim / Math.max(naturalW, naturalH));
+      let w = Math.max(1, Math.round(naturalW * scale));
+      let h = Math.max(1, Math.round(naturalH * scale));
+
+      const renderCanvas = (targetW: number, targetH: number) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.clearRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        return canvas;
+      };
+
+      let canvas = renderCanvas(w, h);
+      if (!canvas) {
+        reject(new Error('تعذر تهيئة أداة معالجة الصورة.'));
+        return;
+      }
+
+      let outMime = keepPng ? 'image/png' : 'image/webp';
+      let outUrl = '';
+
+      if (keepPng) {
+        outUrl = canvas.toDataURL('image/png');
+        // If transparent PNG is huge, step down resolution cleanly so it fits D1 limits
+        let factor = 0.85;
+        while (outUrl.length > 900_000 && Math.max(w, h) > 384) {
+          w = Math.max(256, Math.round(w * factor));
+          h = Math.max(256, Math.round(h * factor));
+          const resized = renderCanvas(w, h);
+          if (!resized) break;
+          canvas = resized;
+          outUrl = canvas.toDataURL('image/png');
+        }
+        if (outUrl.length > 980_000) {
+          outMime = 'image/webp';
+          outUrl = canvas.toDataURL('image/webp', 0.88);
+        }
+      } else {
+        outUrl = canvas.toDataURL('image/webp', 0.88);
+        if (!outUrl.startsWith('data:image/webp')) {
+          outMime = 'image/jpeg';
+          outUrl = canvas.toDataURL('image/jpeg', 0.86);
+        }
+        const qualities = [0.8, 0.72, 0.62];
+        for (const q of qualities) {
+          if (outUrl.length <= 850_000) break;
+          outUrl = canvas.toDataURL(outMime, q);
+        }
+      }
+
+      if (outUrl.length > 1_100_000) {
+        reject(new Error('حجم الصورة بعد الضغط لا يزال كبيرًا. جرب صورة بأبعاد أصغر.'));
+        return;
+      }
+
+      const b64 = outUrl.split(',')[1] ?? '';
+      const byteSize = Math.floor((b64.length * 3) / 4);
+      resolve({
+        dataUrl: outUrl,
+        mime: outMime,
+        width: w,
+        height: h,
+        byteSize,
+      });
+    };
+    img.src = rawUrl;
+  });
+}
+
+export async function uploadAdminGraphicAsset(
+  token: string,
+  assetKey: GameGraphicAssetKey,
+  payload: { dataUrl: string; width?: number; height?: number },
+  baseUrl?: string
+): Promise<AdminGraphicUpdateResponse> {
+  return apiRequest<AdminGraphicUpdateResponse>(API_ENDPOINTS.adminGraphicByKey(assetKey), {
+    method: 'POST',
+    token,
+    baseUrl,
+    body: payload,
+  });
+}
+
+export async function resetAdminGraphicAsset(
+  token: string,
+  assetKey: GameGraphicAssetKey,
+  baseUrl?: string
+): Promise<AdminGraphicUpdateResponse> {
+  return apiRequest<AdminGraphicUpdateResponse>(API_ENDPOINTS.adminGraphicByKey(assetKey), {
+    method: 'DELETE',
+    token,
+    baseUrl,
+  });
 }
 
