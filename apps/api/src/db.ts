@@ -13,6 +13,7 @@ import {
 } from './auth';
 import {
   COOP_QUESTS_CATALOG,
+  GAME_GRAPHIC_ASSET_KEYS_SET,
   JsonObject,
   buildInitialPlayerState,
   createDefaultAdminConfig,
@@ -130,6 +131,53 @@ function normalizeAdminPaymentMethods(
   return result;
 }
 
+export function redactAdminConfigForRole(
+  adminConfig: JsonObject,
+  role: string
+): JsonObject {
+  if (role === 'founder') return adminConfig;
+  const pm = asObject(adminConfig.paymentMethods);
+  if (!pm || !('binance' in pm)) return adminConfig;
+  const nextPm: JsonObject = {};
+  for (const [key, value] of Object.entries(pm)) {
+    if (key !== 'binance') {
+      nextPm[key] = value;
+    }
+  }
+  return {
+    ...adminConfig,
+    paymentMethods: nextPm,
+  };
+}
+
+function normalizeGraphicOverrides(raw: unknown): JsonObject {
+  const obj = asObject(raw);
+  if (!obj) return {};
+  const result: JsonObject = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (!GAME_GRAPHIC_ASSET_KEYS_SET.has(key)) continue;
+    const entry = asObject(val);
+    if (!entry) continue;
+    const version = Math.floor(Number(entry.version ?? 0));
+    if (!Number.isFinite(version) || version < 1) continue;
+    result[key] = {
+      assetKey: key,
+      version,
+      mime: typeof entry.mime === 'string' ? entry.mime : 'image/webp',
+      ...(typeof entry.width === 'number' && Number.isFinite(entry.width)
+        ? { width: Math.floor(entry.width) }
+        : {}),
+      ...(typeof entry.height === 'number' && Number.isFinite(entry.height)
+        ? { height: Math.floor(entry.height) }
+        : {}),
+      byteSize: Math.max(0, Math.floor(Number(entry.byteSize ?? 0) || 0)),
+      updatedBy: typeof entry.updatedBy === 'string' ? entry.updatedBy : 'أ. محمد',
+      updatedAt: Math.max(0, Math.floor(Number(entry.updatedAt ?? 0) || 0)),
+    };
+  }
+  return result;
+}
+
 export async function ensurePlatformConfig(
   db: D1Database,
   now: number
@@ -159,6 +207,7 @@ export async function ensurePlatformConfig(
         asObject(defaultCfg.paymentMethods) ?? {}
       ),
       monthlyRewards: upgradedRewards ? defaultCfg.monthlyRewards : parsed.monthlyRewards,
+      graphicOverrides: normalizeGraphicOverrides(parsed.graphicOverrides),
     };
     if (upgradedRewards) {
       await db
@@ -175,21 +224,34 @@ export async function ensurePlatformConfig(
 export async function updatePlatformConfig(
   db: D1Database,
   nextConfig: JsonObject,
-  now: number
+  now: number,
+  role: string = 'founder'
 ): Promise<JsonObject> {
   const defaultCfg = createDefaultAdminConfig();
   const current = await ensurePlatformConfig(db, now);
   const candidateRewards = nextConfig.monthlyRewards ?? current.monthlyRewards;
+
+  const currentPm = asObject(current.paymentMethods) ?? {};
+  const incomingPm = asObject(nextConfig.paymentMethods) ?? currentPm;
+  const effectiveIncomingPm: JsonObject =
+    role === 'founder'
+      ? incomingPm
+      : {
+          ...incomingPm,
+          ...(currentPm.binance ? { binance: currentPm.binance } : {}),
+        };
+
   const merged = {
     ...current,
     ...nextConfig,
     paymentMethods: normalizeAdminPaymentMethods(
-      nextConfig.paymentMethods ?? current.paymentMethods,
+      effectiveIncomingPm,
       asObject(defaultCfg.paymentMethods) ?? {}
     ),
     monthlyRewards: isLegacyPlateauMonthlyRewards(candidateRewards)
       ? defaultCfg.monthlyRewards
       : candidateRewards,
+    graphicOverrides: normalizeGraphicOverrides(current.graphicOverrides),
   };
   await db
     .prepare(
@@ -2067,7 +2129,8 @@ export async function listPlayersForAdmin(
     state: JsonObject;
   }>;
 }> {
-  const adminConfig = await ensurePlatformConfig(db, now);
+  const fullAdminConfig = await ensurePlatformConfig(db, now);
+  const roleAdminConfig = redactAdminConfigForRole(fullAdminConfig, role);
   const res = await db
     .prepare(
       `SELECT
@@ -2088,7 +2151,11 @@ export async function listPlayersForAdmin(
     } catch {
       parsedState = {};
     }
-    const baseState: JsonObject = { ...parsedState, accountId: r.account_id, adminConfig };
+    const baseState: JsonObject = {
+      ...parsedState,
+      accountId: r.account_id,
+      adminConfig: roleAdminConfig,
+    };
     return {
       accountId: r.account_id,
       commanderName: r.commander_name,
@@ -2102,12 +2169,12 @@ export async function listPlayersForAdmin(
       updatedAt: r.updated_at,
       state:
         role === 'support'
-          ? redactStateForSupport(baseState, r.account_id, adminConfig)
+          ? redactStateForSupport(baseState, r.account_id, roleAdminConfig)
           : baseState,
     };
   });
 
-  return { adminConfig, players };
+  return { adminConfig: roleAdminConfig, players };
 }
 
 export async function adminSavePlayerState(
@@ -2194,16 +2261,17 @@ export async function adminSavePlayerState(
       .bind(commanderName, serverId, regStatus, params.now, params.accountId),
   ]);
 
+  const roleAdminConfig = redactAdminConfigForRole(adminConfig, role);
   const returnedState =
     role === 'support'
-      ? redactStateForSupport(nextState, params.accountId, adminConfig)
-      : nextState;
+      ? redactStateForSupport(nextState, params.accountId, roleAdminConfig)
+      : { ...nextState, adminConfig: roleAdminConfig };
 
   return {
     ok: true,
     revision: row.revision + 1,
     state: returnedState,
-    adminConfig,
+    adminConfig: roleAdminConfig,
   };
 }
 
@@ -2818,4 +2886,184 @@ export async function claimPlayerCoopQuest(
     quests: built.quests,
   };
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Live Game Graphic Assets Storage & Manifest Sync (Dev & Maintenance)      */
+/* -------------------------------------------------------------------------- */
+
+let gameGraphicsTableReady = false;
+export async function ensureGameGraphicsTable(db: D1Database): Promise<void> {
+  if (gameGraphicsTableReady) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS game_graphics (
+        asset_key TEXT PRIMARY KEY,
+        mime TEXT NOT NULL,
+        data_base64 TEXT NOT NULL,
+        width INTEGER,
+        height INTEGER,
+        byte_size INTEGER NOT NULL,
+        updated_by TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1
+      )`
+    )
+    .run();
+  gameGraphicsTableReady = true;
+}
+
+async function rebuildGraphicOverridesManifest(
+  db: D1Database,
+  now: number
+): Promise<{ manifest: JsonObject; adminConfig: JsonObject }> {
+  await ensureGameGraphicsTable(db);
+  const res = await db
+    .prepare(
+      `SELECT asset_key, mime, width, height, byte_size, updated_by, updated_at, version
+       FROM game_graphics`
+    )
+    .all<{
+      asset_key: string;
+      mime: string;
+      width: number | null;
+      height: number | null;
+      byte_size: number;
+      updated_by: string;
+      updated_at: number;
+      version: number;
+    }>();
+
+  const manifest: JsonObject = {};
+  for (const row of res.results ?? []) {
+    if (!GAME_GRAPHIC_ASSET_KEYS_SET.has(row.asset_key)) continue;
+    manifest[row.asset_key] = {
+      assetKey: row.asset_key,
+      version: Math.max(1, Number(row.version ?? 1)),
+      mime: row.mime,
+      ...(row.width ? { width: Number(row.width) } : {}),
+      ...(row.height ? { height: Number(row.height) } : {}),
+      byteSize: Number(row.byte_size ?? 0),
+      updatedBy: row.updated_by,
+      updatedAt: Number(row.updated_at ?? now),
+    };
+  }
+
+  const currentCfg = await ensurePlatformConfig(db, now);
+  const updatedCfg: JsonObject = {
+    ...currentCfg,
+    graphicOverrides: manifest,
+  };
+  await db
+    .prepare('UPDATE platform_config SET config_json = ?, updated_at = ? WHERE id = ?')
+    .bind(JSON.stringify(updatedCfg), now, 'default')
+    .run();
+
+  return { manifest, adminConfig: updatedCfg };
+}
+
+export async function upsertGameGraphicAsset(
+  db: D1Database,
+  params: {
+    assetKey: string;
+    mime: string;
+    dataBase64: string;
+    width?: number | null;
+    height?: number | null;
+    updatedBy: string;
+    now: number;
+  }
+): Promise<{
+  override: JsonObject | null;
+  adminConfig: JsonObject;
+}> {
+  await ensureGameGraphicsTable(db);
+  const existing = await db
+    .prepare('SELECT version FROM game_graphics WHERE asset_key = ? LIMIT 1')
+    .bind(params.assetKey)
+    .first<{ version: number }>();
+
+  const nextVersion = existing ? Math.max(1, Number(existing.version ?? 1)) + 1 : 1;
+  const byteSize = Math.floor((params.dataBase64.length * 3) / 4);
+  const cleanW =
+    typeof params.width === 'number' && Number.isFinite(params.width) && params.width > 0
+      ? Math.min(4096, Math.floor(params.width))
+      : null;
+  const cleanH =
+    typeof params.height === 'number' && Number.isFinite(params.height) && params.height > 0
+      ? Math.min(4096, Math.floor(params.height))
+      : null;
+
+  await db
+    .prepare(
+      `INSERT INTO game_graphics (
+         asset_key, mime, data_base64, width, height, byte_size, updated_by, updated_at, version
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(asset_key) DO UPDATE SET
+         mime = excluded.mime,
+         data_base64 = excluded.data_base64,
+         width = excluded.width,
+         height = excluded.height,
+         byte_size = excluded.byte_size,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at,
+         version = excluded.version`
+    )
+    .bind(
+      params.assetKey,
+      params.mime,
+      params.dataBase64,
+      cleanW,
+      cleanH,
+      byteSize,
+      params.updatedBy,
+      params.now,
+      nextVersion
+    )
+    .run();
+
+  const synced = await rebuildGraphicOverridesManifest(db, params.now);
+  return {
+    override: asObject(synced.manifest[params.assetKey]),
+    adminConfig: synced.adminConfig,
+  };
+}
+
+export async function deleteGameGraphicAsset(
+  db: D1Database,
+  params: { assetKey: string; now: number }
+): Promise<{ adminConfig: JsonObject }> {
+  await ensureGameGraphicsTable(db);
+  await db
+    .prepare('DELETE FROM game_graphics WHERE asset_key = ?')
+    .bind(params.assetKey)
+    .run();
+  const synced = await rebuildGraphicOverridesManifest(db, params.now);
+  return { adminConfig: synced.adminConfig };
+}
+
+export async function getGameGraphicBinary(
+  db: D1Database,
+  assetKey: string
+): Promise<{ mime: string; dataBase64: string; version: number; updatedAt: number } | null> {
+  await ensureGameGraphicsTable(db);
+  const row = await db
+    .prepare(
+      'SELECT mime, data_base64, version, updated_at FROM game_graphics WHERE asset_key = ? LIMIT 1'
+    )
+    .bind(assetKey)
+    .first<{
+      mime: string;
+      data_base64: string;
+      version: number;
+      updated_at: number;
+    }>();
+  if (!row) return null;
+  return {
+    mime: row.mime,
+    dataBase64: row.data_base64,
+    version: Number(row.version ?? 1),
+    updatedAt: Number(row.updated_at ?? 0),
+  };
+}
+
 

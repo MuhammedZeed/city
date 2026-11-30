@@ -16,17 +16,20 @@ import {
   createSession,
   deleteAdminBackup,
   deleteEmailCodeById,
+  deleteGameGraphicAsset,
   ensurePlatformConfig,
   findPlayerByEmail,
   findPlayerById,
   findPlayerByIdentifier,
   getAdminCredentialsStatus,
+  getGameGraphicBinary,
   getPlayerCoopQuestsStatus,
   getPlayerStateWithConfig,
   issueEmailCode,
   listAdminBackups,
   listPlayersForAdmin,
   migrateLocalStateSafely,
+  redactAdminConfigForRole,
   resetPlayerCitySafely,
   resolveSessionByToken,
   restoreServerBackupSafely,
@@ -35,10 +38,11 @@ import {
   setAdminRoleCredential,
   submitPlayerPaymentOrderSafely,
   updatePlatformConfig,
+  upsertGameGraphicAsset,
   verifyAdminRolePassword,
   verifyAndConsumeEmailCode,
 } from './db';
-import { JsonObject } from './defaults';
+import { GAME_GRAPHIC_ASSET_KEYS_SET, JsonObject } from './defaults';
 import { EmailEnv, sendOtpEmail } from './email';
 
 export interface Env extends EmailEnv {
@@ -173,7 +177,22 @@ export default {
       allowedOrigins
     );
 
+    const url = new URL(request.url);
+    const path = normalizePath(url.pathname);
+    const now = Date.now();
+
     if (request.method === 'OPTIONS') {
+      if (path.startsWith('/api/graphics/')) {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Max-Age': '86400',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
       if (!originAllowed) {
         return jsonResponse(
           {
@@ -194,10 +213,6 @@ export default {
         },
       });
     }
-
-    const url = new URL(request.url);
-    const path = normalizePath(url.pathname);
-    const now = Date.now();
 
     if (path === '/api/health') {
       if (request.method !== 'GET') {
@@ -298,6 +313,50 @@ export default {
           200,
           corsHeaders
         );
+      }
+
+      // GET /api/graphics/:assetKey — public read-only live graphic assets for game client
+      const publicGraphicMatch = path.match(/^\/api\/graphics\/([^/]+)$/);
+      if (publicGraphicMatch) {
+        if (request.method !== 'GET') {
+          return jsonResponse(
+            { ok: false, error: 'Method Not Allowed' },
+            405,
+            { 'Access-Control-Allow-Origin': '*' },
+            { Allow: 'GET, OPTIONS' }
+          );
+        }
+        const assetKey = decodeURIComponent(publicGraphicMatch[1]);
+        if (!GAME_GRAPHIC_ASSET_KEYS_SET.has(assetKey)) {
+          return jsonResponse(
+            { ok: false, error: 'معرّف ملف الجرافيك غير صالح.' },
+            404,
+            { 'Access-Control-Allow-Origin': '*' }
+          );
+        }
+        const graphic = await getGameGraphicBinary(env.DB, assetKey);
+        if (!graphic) {
+          return jsonResponse(
+            { ok: false, error: 'لم يتم رفع نسخة مخصصة لهذا الملف بعد.' },
+            404,
+            { 'Access-Control-Allow-Origin': '*' }
+          );
+        }
+        const binary = atob(graphic.dataBase64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        const hasVersionParam = url.searchParams.has('v');
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': graphic.mime,
+            'Cache-Control': hasVersionParam
+              ? 'public, max-age=31536000, immutable'
+              : 'public, max-age=60',
+            'X-Content-Type-Options': 'nosniff',
+            'Access-Control-Allow-Origin': '*',
+          },
+        });
       }
 
       // POST /api/auth/register
@@ -1443,6 +1502,7 @@ export default {
         path === '/api/admin/backups' ||
         path === '/api/admin/backups/restore' ||
         path.startsWith('/api/admin/backups/') ||
+        path.startsWith('/api/admin/graphics/') ||
         path.startsWith('/api/admin/players/')
       ) {
         const token = extractBearerToken(request);
@@ -1516,12 +1576,104 @@ export default {
           const updated = await updatePlatformConfig(
             env.DB,
             body.adminConfig as JsonObject,
-            now
+            now,
+            role
           );
           return jsonResponse(
-            { ok: true, adminConfig: updated, serverTimeUtc: now },
+            {
+              ok: true,
+              adminConfig: redactAdminConfigForRole(updated, role),
+              serverTimeUtc: now,
+            },
             200,
             corsHeaders
+          );
+        }
+
+        const adminGraphicMatch = path.match(/^\/api\/admin\/graphics\/([^/]+)$/);
+        if (adminGraphicMatch) {
+          if (role !== 'founder' && role !== 'partner') {
+            return jsonResponse(
+              { ok: false, error: 'تطوير وصيانة ملفات الجرافيك متاح لحسابات أ. محمد و أ. سامي فقط.' },
+              403,
+              corsHeaders
+            );
+          }
+          const assetKey = decodeURIComponent(adminGraphicMatch[1]);
+          if (!GAME_GRAPHIC_ASSET_KEYS_SET.has(assetKey)) {
+            return jsonResponse(
+              { ok: false, error: 'معرّف ملف الجرافيك غير صالح.' },
+              400,
+              corsHeaders
+            );
+          }
+
+          if (request.method === 'POST' || request.method === 'PUT') {
+            const body = await readJsonBody(request);
+            const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl : '';
+            const match = dataUrl.match(
+              /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/
+            );
+            if (!match) {
+              return jsonResponse(
+                { ok: false, error: 'صيغة الصورة غير صالحة (يُسمح فقط بـ PNG / JPG / WEBP).' },
+                400,
+                corsHeaders
+              );
+            }
+            if (match[2].length > 1_200_000) {
+              return jsonResponse(
+                { ok: false, error: 'حجم ملف الجرافيك يتجاوز الحد الأقصى المسموح.' },
+                413,
+                corsHeaders
+              );
+            }
+            const actorName = role === 'partner' ? 'أ. سامي' : 'أ. محمد';
+            const saved = await upsertGameGraphicAsset(env.DB, {
+              assetKey,
+              mime: match[1],
+              dataBase64: match[2],
+              width: typeof body?.width === 'number' ? body.width : null,
+              height: typeof body?.height === 'number' ? body.height : null,
+              updatedBy: actorName,
+              now,
+            });
+            return jsonResponse(
+              {
+                ok: true,
+                assetKey,
+                override: saved.override,
+                adminConfig: redactAdminConfigForRole(saved.adminConfig, role),
+                serverTimeUtc: now,
+              },
+              200,
+              corsHeaders
+            );
+          }
+
+          if (request.method === 'DELETE') {
+            const deleted = await deleteGameGraphicAsset(env.DB, {
+              assetKey,
+              now,
+            });
+            return jsonResponse(
+              {
+                ok: true,
+                assetKey,
+                override: null,
+                adminConfig: redactAdminConfigForRole(deleted.adminConfig, role),
+                serverTimeUtc: now,
+              },
+              200,
+              corsHeaders
+            );
+          }
+
+          return jsonResponse(
+            { ok: false, error: 'Method Not Allowed' },
+            405,
+            corsHeaders,
+            { Allow: 'POST, PUT, DELETE, OPTIONS' }
           );
         }
 

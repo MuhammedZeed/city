@@ -1,5 +1,28 @@
 export type JsonObject = Record<string, unknown>;
 
+export const GAME_GRAPHIC_ASSET_KEYS = [
+  'building_hq',
+  'building_warehouse',
+  'building_farm',
+  'building_sawmill',
+  'building_iron_mine',
+  'building_research_center',
+  'building_barracks',
+  'building_fortifications',
+  'building_hospital',
+  'building_alliance_center',
+  'building_seaport',
+  'building_offshore_rig',
+  'city_urban_base',
+  'world_map_terrain',
+  'login_hero',
+  'commander_avatar',
+  'free_advisor_portrait',
+  'smart_advisor_portrait',
+] as const;
+
+export const GAME_GRAPHIC_ASSET_KEYS_SET = new Set<string>(GAME_GRAPHIC_ASSET_KEYS);
+
 const KSA_OFFSET_MS = 3 * 60 * 60 * 1000;
 const PROTECTION_DURATION_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -228,6 +251,7 @@ export function createDefaultAdminConfig(): JsonObject {
     },
     monthlyRewards: createDefaultMonthlyRewards(),
     notificationsEnabled: true,
+    graphicOverrides: {},
   };
 }
 
