@@ -178,6 +178,95 @@ function normalizeGraphicOverrides(raw: unknown): JsonObject {
   return result;
 }
 
+const UI_HEX_COLOR_REGEX = /^#[0-9a-fA-F]{3,8}$/;
+const UI_LAYOUT_MODES = new Set(['classic_side', 'compact_side', 'top_dock', 'floating_cards']);
+const UI_BUTTON_SHAPES = new Set(['rounded', 'sharp', 'pill']);
+const UI_CARD_STYLES = new Set(['glass_dark', 'solid_royal', 'obsidian_gold', 'emerald_steel']);
+const UI_PRESET_IDS = new Set(['sovereign_blue', 'royal_gold', 'emerald_empire', 'crimson_command']);
+
+function sanitizeServerCustomCss(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let css = raw.slice(0, 16_000);
+  css = css.replace(/[<>]/g, '');
+  css = css.replace(/@(?:import|charset|namespace)\b[^;]*(?:;|$)/gi, '');
+  css = css.replace(/expression\s*\(/gi, '/* blocked */(');
+  css = css.replace(/behavior\s*:/gi, '/* blocked */:');
+  css = css.replace(/-moz-binding\s*:/gi, '/* blocked */:');
+  css = css.replace(/(?:javascript|vbscript)\s*:/gi, '/* blocked */:');
+  css = css.replace(/url\s*\([^)]*\)/gi, 'none');
+  return css;
+}
+
+function normalizeUiTheme(
+  raw: unknown,
+  fallbackTheme: JsonObject,
+  stampActor?: { updatedBy?: string; updatedAt?: number }
+): JsonObject {
+  const src = asObject(raw) ?? {};
+  const safeHex = (val: unknown, fb: unknown) =>
+    typeof val === 'string' && UI_HEX_COLOR_REGEX.test(val.trim())
+      ? val.trim()
+      : String(fb ?? '#090F1E');
+  const clamp = (val: unknown, min: number, max: number, fb: unknown) => {
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n)) return Number(fb ?? min);
+    return Math.max(min, Math.min(max, n));
+  };
+
+  const presetId =
+    typeof src.presetId === 'string' && UI_PRESET_IDS.has(src.presetId)
+      ? src.presetId
+      : String(fallbackTheme.presetId ?? 'sovereign_blue');
+  const menuLayout =
+    typeof src.menuLayout === 'string' && UI_LAYOUT_MODES.has(src.menuLayout)
+      ? src.menuLayout
+      : String(fallbackTheme.menuLayout ?? 'classic_side');
+  const sidebarPosition = src.sidebarPosition === 'left' ? 'left' : 'right';
+  const topbarStyle =
+    src.topbarStyle === 'compact' || src.topbarStyle === 'elevated'
+      ? src.topbarStyle
+      : 'standard';
+  const cardStyle =
+    typeof src.cardStyle === 'string' && UI_CARD_STYLES.has(src.cardStyle)
+      ? src.cardStyle
+      : String(fallbackTheme.cardStyle ?? 'glass_dark');
+  const buttonShape =
+    typeof src.buttonShape === 'string' && UI_BUTTON_SHAPES.has(src.buttonShape)
+      ? src.buttonShape
+      : String(fallbackTheme.buttonShape ?? 'rounded');
+
+  const updatedBy =
+    stampActor?.updatedBy ??
+    (typeof src.updatedBy === 'string' ? src.updatedBy.slice(0, 60) : undefined);
+  const updatedAt =
+    stampActor?.updatedAt ??
+    (typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt)
+      ? Math.floor(src.updatedAt)
+      : undefined);
+
+  return {
+    presetId,
+    menuLayout,
+    sidebarPosition,
+    topbarStyle,
+    cardStyle,
+    buttonShape,
+    primaryColor: safeHex(src.primaryColor, fallbackTheme.primaryColor),
+    accentColor: safeHex(src.accentColor, fallbackTheme.accentColor),
+    surfaceBgColor: safeHex(src.surfaceBgColor, fallbackTheme.surfaceBgColor),
+    panelBgColor: safeHex(src.panelBgColor, fallbackTheme.panelBgColor),
+    borderColor: safeHex(src.borderColor, fallbackTheme.borderColor),
+    textColor: safeHex(src.textColor, fallbackTheme.textColor),
+    panelRadiusPx: clamp(src.panelRadiusPx, 0, 28, fallbackTheme.panelRadiusPx),
+    buttonRadiusPx: clamp(src.buttonRadiusPx, 0, 24, fallbackTheme.buttonRadiusPx),
+    glassBlurPx: clamp(src.glassBlurPx, 0, 24, fallbackTheme.glassBlurPx),
+    uiScalePct: clamp(src.uiScalePct, 88, 115, fallbackTheme.uiScalePct),
+    customCss: sanitizeServerCustomCss(src.customCss),
+    ...(updatedBy ? { updatedBy } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
 export async function ensurePlatformConfig(
   db: D1Database,
   now: number
@@ -199,6 +288,7 @@ export async function ensurePlatformConfig(
   try {
     const parsed = JSON.parse(row.config_json) as JsonObject;
     const upgradedRewards = isLegacyPlateauMonthlyRewards(parsed.monthlyRewards);
+    const defaultUiTheme = asObject(defaultCfg.uiTheme) ?? {};
     const normalized: JsonObject = {
       ...defaultCfg,
       ...parsed,
@@ -208,6 +298,7 @@ export async function ensurePlatformConfig(
       ),
       monthlyRewards: upgradedRewards ? defaultCfg.monthlyRewards : parsed.monthlyRewards,
       graphicOverrides: normalizeGraphicOverrides(parsed.graphicOverrides),
+      uiTheme: normalizeUiTheme(parsed.uiTheme, defaultUiTheme),
     };
     if (upgradedRewards) {
       await db
@@ -241,6 +332,16 @@ export async function updatePlatformConfig(
           ...(currentPm.binance ? { binance: currentPm.binance } : {}),
         };
 
+  const defaultUiTheme = asObject(defaultCfg.uiTheme) ?? {};
+  const hasIncomingTheme = 'uiTheme' in nextConfig && nextConfig.uiTheme !== undefined;
+  const actorLabel = role === 'partner' ? 'أ. سامي' : 'أ. محمد';
+  const resolvedUiTheme = hasIncomingTheme
+    ? normalizeUiTheme(nextConfig.uiTheme, defaultUiTheme, {
+        updatedBy: actorLabel,
+        updatedAt: now,
+      })
+    : normalizeUiTheme(current.uiTheme, defaultUiTheme);
+
   const merged = {
     ...current,
     ...nextConfig,
@@ -252,6 +353,7 @@ export async function updatePlatformConfig(
       ? defaultCfg.monthlyRewards
       : candidateRewards,
     graphicOverrides: normalizeGraphicOverrides(current.graphicOverrides),
+    uiTheme: resolvedUiTheme,
   };
   await db
     .prepare(

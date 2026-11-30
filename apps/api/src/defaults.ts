@@ -252,6 +252,25 @@ export function createDefaultAdminConfig(): JsonObject {
     monthlyRewards: createDefaultMonthlyRewards(),
     notificationsEnabled: true,
     graphicOverrides: {},
+    uiTheme: {
+      presetId: 'sovereign_blue',
+      menuLayout: 'classic_side',
+      sidebarPosition: 'right',
+      topbarStyle: 'standard',
+      cardStyle: 'glass_dark',
+      buttonShape: 'rounded',
+      primaryColor: '#1D4ED8',
+      accentColor: '#F59E0B',
+      surfaceBgColor: '#090F1E',
+      panelBgColor: '#101B33',
+      borderColor: '#334155',
+      textColor: '#F1F5F9',
+      panelRadiusPx: 16,
+      buttonRadiusPx: 12,
+      glassBlurPx: 14,
+      uiScalePct: 100,
+      customCss: '',
+    },
   };
 }
 
