@@ -10,7 +10,11 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { SMART_BOT_PLANS } from '@enginora/shared';
+import {
+  SMART_BOT_PLANS,
+  resolveApiBaseUrl,
+  resolveGameGraphicUrl,
+} from '@enginora/shared';
 import {
   AdvisorActionLink,
   FREE_ADVISOR_PORTRAIT,
@@ -150,7 +154,15 @@ export const AdvisorWidget: React.FC<AdvisorWidgetProps> = ({
     }
   }, [pos, isDragging]);
 
-  const portraitSrc = isSmart ? SMART_ADVISOR_PORTRAIT : FREE_ADVISOR_PORTRAIT;
+  const portraitSrc = resolveGameGraphicUrl(
+    isSmart ? 'smart_advisor_portrait' : 'free_advisor_portrait',
+    isSmart ? SMART_ADVISOR_PORTRAIT : FREE_ADVISOR_PORTRAIT,
+    state.adminConfig,
+    resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
+  );
+  useEffect(() => {
+    setPortraitFailed(false);
+  }, [portraitSrc]);
   const briefing = getContextualAdvisorBriefing(state, activeSection, now);
   const activePlanName =
     SMART_BOT_PLANS[state.botConfig.planId]?.name ?? 'النمو الاقتصادي المتوازن';

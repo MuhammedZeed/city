@@ -1,6 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BUILDING_ARTWORK } from '../data/buildingArtwork';
-import { BuildingType } from '@enginora/shared';
+import {
+  AdminConfig,
+  BuildingType,
+  GameGraphicAssetKey,
+  resolveApiBaseUrl,
+  resolveGameGraphicUrl,
+} from '@enginora/shared';
 
 const processedCache = new Map<string, string>();
 const inFlightCache = new Map<string, Promise<string>>();
@@ -8,6 +14,7 @@ const inFlightCache = new Map<string, Promise<string>>();
 /**
  * Flood-fills from the outer 4 edges of the image to remove the uniform white
  * studio background while keeping white roofs/windows inside the building intact.
+ * Preserves existing alpha transparency if an asset is already transparent PNG.
  */
 export function stripOuterWhiteBackground(src: string): Promise<string> {
   const cached = processedCache.get(src);
@@ -36,6 +43,8 @@ export function stripOuterWhiteBackground(src: string): Promise<string> {
         const data = imageData.data;
 
         const isNearWhite = (idx: number) => {
+          // Pass flood-fill cleanly through already-transparent background pixels
+          if (data[idx + 3] <= 12) return true;
           const r = data[idx];
           const g = data[idx + 1];
           const b = data[idx + 2];
@@ -79,7 +88,7 @@ export function stripOuterWhiteBackground(src: string): Promise<string> {
           if (py < h - 1) enqueue(px, py + 1);
         }
 
-        // Soft 1px edge anti-aliasing on pixels adjacent to cleared background
+        // Soft 1px edge anti-aliasing on opaque pixels adjacent to cleared background
         for (let y = 1; y < h - 1; y++) {
           for (let x = 1; x < w - 1; x++) {
             const pos = y * w + x;
@@ -92,7 +101,7 @@ export function stripOuterWhiteBackground(src: string): Promise<string> {
             if (hasClearedNeighbor) {
               const idx = pos * 4;
               const lum = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
-              if (lum > 215) {
+              if (data[idx + 3] > 20 && lum > 215) {
                 data[idx + 3] = Math.min(data[idx + 3], 130);
               }
             }
@@ -115,24 +124,43 @@ export function stripOuterWhiteBackground(src: string): Promise<string> {
   return promise;
 }
 
-export function useTransparentBuildingSprites(): Partial<Record<BuildingType, string>> {
+export function useTransparentBuildingSprites(
+  adminConfig?: AdminConfig | null
+): Partial<Record<BuildingType, string>> {
+  const apiBaseUrl = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+
+  const resolvedEntries = useMemo(() => {
+    return (Object.entries(BUILDING_ARTWORK) as [BuildingType, string][]).map(
+      ([type, defaultRaw]) => {
+        const assetKey = `building_${type}` as GameGraphicAssetKey;
+        const resolvedUrl = resolveGameGraphicUrl(
+          assetKey,
+          defaultRaw,
+          adminConfig,
+          apiBaseUrl
+        );
+        return [type, resolvedUrl] as [BuildingType, string];
+      }
+    );
+  }, [adminConfig?.graphicOverrides, apiBaseUrl]);
+
+  const signature = resolvedEntries.map(([t, u]) => `${t}=${u}`).join('|');
+
   const [sprites, setSprites] = useState<Partial<Record<BuildingType, string>>>(() => {
     const initial: Partial<Record<BuildingType, string>> = {};
-    (Object.keys(BUILDING_ARTWORK) as BuildingType[]).forEach((type) => {
-      const raw = BUILDING_ARTWORK[type];
-      if (raw && processedCache.has(raw)) {
-        initial[type] = processedCache.get(raw)!;
+    for (const [type, resolvedUrl] of resolvedEntries) {
+      if (processedCache.has(resolvedUrl)) {
+        initial[type] = processedCache.get(resolvedUrl)!;
       }
-    });
+    }
     return initial;
   });
 
   useEffect(() => {
     let active = true;
-    const entries = Object.entries(BUILDING_ARTWORK) as [BuildingType, string][];
 
     Promise.all(
-      entries.map(async ([type, raw]) => {
+      resolvedEntries.map(async ([type, raw]) => {
         const clean = await stripOuterWhiteBackground(raw);
         return [type, clean] as const;
       })
@@ -148,7 +176,7 @@ export function useTransparentBuildingSprites(): Partial<Record<BuildingType, st
     return () => {
       active = false;
     };
-  }, []);
+  }, [signature]);
 
   return sprites;
 }

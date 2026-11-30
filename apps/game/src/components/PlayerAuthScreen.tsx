@@ -30,6 +30,7 @@ import {
   formatKsaDateTime,
   getPaymentMethodDiscountedSar,
   RegistrationSubmitPayload,
+  resolveGameGraphicUrl,
 } from '@enginora/shared';
 import { GameState, PaymentMethodId } from '@enginora/shared';
 import { LegalPoliciesModal } from './LegalPoliciesModal';
@@ -268,7 +269,12 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
       {/* Sovereign Head-of-State Strategic Background */}
       <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
         <img
-          src={sovereignHeroImg}
+          src={resolveGameGraphicUrl(
+            'login_hero',
+            sovereignHeroImg,
+            state.adminConfig,
+            apiBaseUrl
+          )}
           alt="مركز القيادة السيادي لمدينة ENGINORA CITY"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover object-center lg:object-left opacity-75"

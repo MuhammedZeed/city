@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Clock,
   Coins,
@@ -31,6 +31,8 @@ import {
   getTotalStoredResources,
   isAttackBoostActive,
   isDefenseBoostActive,
+  resolveApiBaseUrl,
+  resolveGameGraphicUrl,
 } from '@enginora/shared';
 import {
   FREE_ADVISOR_PORTRAIT,
@@ -58,6 +60,23 @@ export const TopHud: React.FC<TopHudProps> = ({
   onOpenMonthly,
 }) => {
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const apiBaseUrl = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+  const commanderAvatarUrl = resolveGameGraphicUrl(
+    'commander_avatar',
+    '/src/assets/images/commander_avatar_1795464217803.jpg',
+    state.adminConfig,
+    apiBaseUrl
+  );
+  const advisorPortraitUrl = resolveGameGraphicUrl(
+    state.smartBotActive ? 'smart_advisor_portrait' : 'free_advisor_portrait',
+    state.smartBotActive ? SMART_ADVISOR_PORTRAIT : FREE_ADVISOR_PORTRAIT,
+    state.adminConfig,
+    apiBaseUrl
+  );
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [commanderAvatarUrl]);
 
   const mainLv = getMainBuildingLevel(state);
   const rates = getProductionRates(state);
@@ -99,7 +118,7 @@ export const TopHud: React.FC<TopHudProps> = ({
           <div className="flex items-center gap-2">
             {!avatarFailed ? (
               <img
-                src="/src/assets/images/commander_avatar_1795464217803.jpg"
+                src={commanderAvatarUrl}
                 alt={state.commanderName}
                 referrerPolicy="no-referrer"
                 onError={() => setAvatarFailed(true)}
@@ -243,7 +262,7 @@ export const TopHud: React.FC<TopHudProps> = ({
             }`}
           >
             <img
-              src={state.smartBotActive ? SMART_ADVISOR_PORTRAIT : FREE_ADVISOR_PORTRAIT}
+              src={advisorPortraitUrl}
               alt="المستشار"
               referrerPolicy="no-referrer"
               className="w-5 h-5 rounded object-cover border border-amber-300/60 shrink-0"

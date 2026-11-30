@@ -302,7 +302,11 @@ export const BuildCatalogView: React.FC<BuildCatalogViewProps> = ({
                     className="p-4 rounded-2xl glass-panel flex flex-col justify-between gap-3"
                   >
                     <div className="space-y-2.5">
-                      <BuildingArtPreview type={type} className="aspect-[4/3] w-full" />
+                      <BuildingArtPreview
+                        type={type}
+                        adminConfig={state.adminConfig}
+                        className="aspect-[4/3] w-full"
+                      />
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-sm font-bold text-slate-100">
                           {meta.name}

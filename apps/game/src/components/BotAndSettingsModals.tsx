@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Anchor,
   Bot,
@@ -25,7 +25,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { LegalPoliciesModal } from './LegalPoliciesModal';
-import { SMART_BOT_PLANS, SPEEDUP_CARDS_META } from '@enginora/shared';
+import {
+  SMART_BOT_PLANS,
+  SPEEDUP_CARDS_META,
+  resolveApiBaseUrl,
+  resolveGameGraphicUrl,
+} from '@enginora/shared';
 import {
   ADVISOR_QUICK_CATEGORIES,
   AdvisorActionLink,
@@ -101,7 +106,15 @@ export const BotModal: React.FC<{
       state.hakimSubscription.expiresAt > now
   );
   const isSmart = hasPaidHakim && state.smartBotActive;
-  const portraitSrc = isSmart ? SMART_ADVISOR_PORTRAIT : FREE_ADVISOR_PORTRAIT;
+  const portraitSrc = resolveGameGraphicUrl(
+    isSmart ? 'smart_advisor_portrait' : 'free_advisor_portrait',
+    isSmart ? SMART_ADVISOR_PORTRAIT : FREE_ADVISOR_PORTRAIT,
+    state.adminConfig,
+    resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
+  );
+  useEffect(() => {
+    setPortraitFailed(false);
+  }, [portraitSrc]);
   const speakerName = isSmart
     ? 'كبير المستشارين الاستراتيجيين: حكيم'
     : 'المستشار الميداني: طارق (المساعد المجاني)';

@@ -19,6 +19,8 @@ import {
 import {
   formatDuration,
   getExposedExcessResources,
+  resolveApiBaseUrl,
+  resolveGameGraphicUrl,
 } from '@enginora/shared';
 import { BuildingType, CityPlotDef, GameState, PlacedBuilding } from '@enginora/shared';
 import { useTransparentBuildingSprites } from '../utils/spriteProcessor';
@@ -80,7 +82,13 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
   onSelectPlot,
   onCancelPendingBuild,
 }) => {
-  const sprites = useTransparentBuildingSprites();
+  const sprites = useTransparentBuildingSprites(state.adminConfig);
+  const cityUrbanBaseSrc = resolveGameGraphicUrl(
+    'city_urban_base',
+    CITY_URBAN_BASE,
+    state.adminConfig,
+    resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
+  );
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const defaultZoom =
     typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 500)
@@ -408,7 +416,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
       >
         {/* 1. Photorealistic 2.5D Isometric City Terrain & Asphalt Street Map */}
         <img
-          src={CITY_URBAN_BASE}
+          src={cityUrbanBaseSrc}
           alt="خريطة المدينة الواقعية"
           draggable={false}
           referrerPolicy="no-referrer"

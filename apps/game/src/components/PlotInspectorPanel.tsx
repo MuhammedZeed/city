@@ -164,7 +164,11 @@ export const PlotInspectorPanel: React.FC<PlotInspectorPanelProps> = ({
                 className="p-3.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-2.5"
               >
                 <div className="flex items-start gap-3">
-                  <BuildingArtPreview type={type} className="w-20 aspect-[4/3] shrink-0" />
+                  <BuildingArtPreview
+                    type={type}
+                    adminConfig={state.adminConfig}
+                    className="w-20 aspect-[4/3] shrink-0"
+                  />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2">
                       <div className="text-sm font-bold text-slate-100">
@@ -570,7 +574,11 @@ export const PlotInspectorPanel: React.FC<PlotInspectorPanelProps> = ({
       </div>
 
       <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
-        <BuildingArtPreview type={building.type} className="aspect-[4/3] w-full" />
+        <BuildingArtPreview
+          type={building.type}
+          adminConfig={state.adminConfig}
+          className="aspect-[4/3] w-full"
+        />
         <p className="text-xs text-slate-300 leading-relaxed">{meta.shortDesc}</p>
 
         {renderBuildingStats()}

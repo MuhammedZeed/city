@@ -20,6 +20,8 @@ import {
   getMainBuildingLevel,
   getReconRevealPct,
   isShieldActive,
+  resolveApiBaseUrl,
+  resolveGameGraphicUrl,
 } from '@enginora/shared';
 import { BuildingType, GameState, WorldTile } from '@enginora/shared';
 import { useTransparentBuildingSprites } from '../utils/spriteProcessor';
@@ -71,7 +73,13 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
   onDispatchRecon,
   onDispatchAttack,
 }) => {
-  const sprites = useTransparentBuildingSprites();
+  const sprites = useTransparentBuildingSprites(state.adminConfig);
+  const worldTerrainBgSrc = resolveGameGraphicUrl(
+    'world_map_terrain',
+    WORLD_TERRAIN_BG,
+    state.adminConfig,
+    resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
+  );
   const [selectedTileId, setSelectedTileId] = useState<string>(
     state.worldMap.find((t) => t.kind === 'npc_city')?.id ?? state.worldMap[0].id
   );
@@ -320,7 +328,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
             {/* 1. Calm Sunlit Flat-Plane Isometric 2.5D Terrain Background */}
             <image
-              href={WORLD_TERRAIN_BG}
+              href={worldTerrainBgSrc}
               x="-1360"
               y="-765"
               width="2720"

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Anchor,
   Building2,
@@ -14,8 +14,14 @@ import {
   Wheat,
 } from 'lucide-react';
 import { BUILDING_ARTWORK } from '../data/buildingArtwork';
-import { BUILDINGS_META } from '@enginora/shared';
-import { BuildingType } from '@enginora/shared';
+import {
+  AdminConfig,
+  BUILDINGS_META,
+  BuildingType,
+  GameGraphicAssetKey,
+  resolveApiBaseUrl,
+  resolveGameGraphicUrl,
+} from '@enginora/shared';
 
 const FALLBACK_ICON: Record<BuildingType, React.ComponentType<{ className?: string }>> = {
   hq: Building2,
@@ -34,12 +40,23 @@ const FALLBACK_ICON: Record<BuildingType, React.ComponentType<{ className?: stri
 
 export const BuildingArtPreview: React.FC<{
   type: BuildingType;
+  adminConfig?: AdminConfig | null;
   className?: string;
-}> = ({ type, className = 'aspect-[4/3] w-full' }) => {
+}> = ({ type, adminConfig, className = 'aspect-[4/3] w-full' }) => {
   const [failed, setFailed] = useState(false);
-  const src = BUILDING_ARTWORK[type];
+  const defaultSrc = BUILDING_ARTWORK[type] ?? '';
+  const src = resolveGameGraphicUrl(
+    `building_${type}` as GameGraphicAssetKey,
+    defaultSrc,
+    adminConfig,
+    resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
+  );
   const Icon = FALLBACK_ICON[type];
   const name = BUILDINGS_META[type].name;
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (
