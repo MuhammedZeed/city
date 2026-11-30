@@ -17,6 +17,7 @@ import {
   LifeBuoy,
   Lock,
   LogOut,
+  Paintbrush,
   Percent,
   Plus,
   Power,
@@ -55,6 +56,7 @@ import {
   AdminRole,
   AdminRoleCredentialStatus,
   FinancialCategory,
+  GameGraphicAssetKey,
   GameServerConfig,
   MarketResourceId,
   PaymentMethodId,
@@ -64,6 +66,7 @@ import {
 } from "@enginora/shared";
 
 const FounderVaultSection = React.lazy(() => import("./FounderVaultSection"));
+import { DevelopmentGraphicsTab } from "./DevelopmentGraphicsTab";
 import { PlayerAccountEditorCard } from "./PlayerAccountEditorCard";
 import type { AdminPlayerAccountPatch } from "../engine/adminEngine";
 
@@ -241,6 +244,10 @@ export const AdminDashboardView: React.FC<{
     patch: Partial<AdminConfig>,
     summary: string
   ) => Promise<boolean> | boolean | void;
+  apiBaseUrl: string;
+  gameAppUrl: string;
+  onUploadGraphicAsset: (assetKey: GameGraphicAssetKey, file: File) => Promise<boolean>;
+  onResetGraphicAsset: (assetKey: GameGraphicAssetKey) => Promise<boolean>;
   onReplySupportTicket: (
     accountId: string,
     ticketId: string,
@@ -280,6 +287,10 @@ export const AdminDashboardView: React.FC<{
   onReverseMarketOffer,
   onToggleMarketFreeze,
   onUpdateAdminConfig,
+  apiBaseUrl,
+  gameAppUrl,
+  onUploadGraphicAsset,
+  onResetGraphicAsset,
   onReplySupportTicket,
   onUpdateTicketStatus,
   onEnterGameAsAdmin,
@@ -292,6 +303,7 @@ export const AdminDashboardView: React.FC<{
     | 'financials'
     | 'market_ops'
     | 'config'
+    | 'development'
     | 'tickets'
     | 'backups'
   >(defaultTab);
@@ -682,6 +694,7 @@ export const AdminDashboardView: React.FC<{
     { id: 'financials', label: 'التقارير المالية', icon: BarChart3 },
     { id: 'market_ops', label: 'رقابة السوق', icon: AlertTriangle },
     { id: 'config', label: 'الأسعار والدفع', icon: Settings2 },
+    ...(canEditPlatform ? ([{ id: 'development', label: 'تطوير وصيانة', icon: Paintbrush }] as const) : []),
     { id: 'tickets', label: `تذاكر الدعم (${allTickets.filter((t) => t.status !== 'closed').length})`, icon: LifeBuoy },
     ...(isFounder ? ([{ id: 'backups', label: 'النسخ الاحتياطي', icon: Archive }] as const) : []),
   ] as const;
@@ -786,7 +799,7 @@ export const AdminDashboardView: React.FC<{
               {adminRole === 'founder'
                 ? 'أ. محمد يملك صلاحية كاملة على السيرفرات، اعتماد المدفوعات والتسجيلات، الأسعار، كلمات المرور، والنسخ الاحتياطي.'
                 : adminRole === 'partner'
-                  ? 'أ. سامي يملك صلاحية تعديل السيرفرات، اعتماد المدفوعات والتسجيلات، تعديل الأسعار ووسائل الدفع، إدارة اللاعبين والسوق والدعم.'
+                  ? 'أ. سامي يملك صلاحية تعديل السيرفرات، اعتماد المدفوعات والتسجيلات، تعديل الأسعار ووسائل الدفع المتاحة، تطوير وصيانة ملفات الجرافيك، إدارة اللاعبين والسوق والدعم.'
                   : 'الدعم الفني يطّلع على تذاكر اللاعبين والهويات الأساسية للرد عليها فقط؛ البيانات المالية وإيصالات الدفع محجوبة تلقائيًا من الخادم.'}
             </p>
           </div>
@@ -2142,7 +2155,9 @@ export const AdminDashboardView: React.FC<{
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {(Object.keys(PAYMENT_METHODS_META) as PaymentMethodId[]).map((mId) => {
+                  {(Object.keys(PAYMENT_METHODS_META) as PaymentMethodId[])
+                    .filter((mId) => isFounder || mId !== 'binance')
+                    .map((mId) => {
                     const meta = PAYMENT_METHODS_META[mId];
                     const fallbackPm = {
                       id: mId,
@@ -3161,6 +3176,18 @@ export const AdminDashboardView: React.FC<{
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB: Development & Maintenance (Graphics Assets) */}
+        {tab === 'development' && canEditPlatform && (
+          <DevelopmentGraphicsTab
+            adminConfig={adminConfig}
+            apiBaseUrl={apiBaseUrl}
+            gameAppUrl={gameAppUrl}
+            busyAction={busyAction}
+            onUploadGraphic={onUploadGraphicAsset}
+            onResetGraphic={onResetGraphicAsset}
+          />
         )}
 
         {/* TAB 6: Founder-Only Data Backup & Restore + Source/GDD Vault (D1) */}

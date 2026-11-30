@@ -25,12 +25,18 @@ import {
   AdminRoleCredentialStatus,
   ApiClientError,
   DEFAULT_ADMIN_CONFIG,
+  GAME_GRAPHIC_ASSETS_CATALOG,
+  GameGraphicAssetKey,
   TicketAttachment,
   TicketStatus,
   apiRequest,
   cloneAdminConfig,
+  compressGraphicAssetFile,
   formatKsaTime,
   replyToSupportTicket,
+  resetAdminGraphicAsset,
+  resolveApiBaseUrl,
+  uploadAdminGraphicAsset,
 } from '@enginora/shared';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import {
@@ -52,22 +58,20 @@ interface ToastMessage {
 
 const GAME_APP_URL =
   import.meta.env.VITE_GAME_APP_URL || 'https://enginora-city-game.pages.dev';
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
-const ROLE_OPTIONS: { id: AdminRole; title: string; subtitle: string }[] = [
+const ROLE_OPTIONS: { id: AdminRole; title: string }[] = [
   {
     id: 'founder',
     title: 'أ. محمد',
-    subtitle: 'صلاحية كاملة: السيرفرات، المدفوعات، الأسعار، كلمات المرور، والنسخ الاحتياطي',
   },
   {
     id: 'partner',
     title: 'أ. سامي',
-    subtitle: 'صلاحية إدارة وتعديل السيرفرات، المدفوعات، اللاعبين، الأسعار ووسائل الدفع، السوق والدعم',
   },
   {
     id: 'support',
     title: 'الدعم الفني',
-    subtitle: 'إدارة والرد على تذاكر اللاعبين فقط دون الوصول للبيانات المالية',
   },
 ];
 
@@ -473,6 +477,101 @@ export default function App() {
     }
   };
 
+  const handleUploadGraphicAsset = async (
+    assetKey: GameGraphicAssetKey,
+    file: File
+  ): Promise<boolean> => {
+    const token = tokenRef.current;
+    if (!token) {
+      handleUnauthorized();
+      return false;
+    }
+    if (adminRole !== 'founder' && adminRole !== 'partner') {
+      pushToast('تطوير وتحديث ملفات الجرافيك متاح لـ أ. محمد و أ. سامي فقط.', 'error');
+      return false;
+    }
+
+    const assetMeta = GAME_GRAPHIC_ASSETS_CATALOG.find((item) => item.key === assetKey);
+    setBusyAction(true);
+    try {
+      const compressed = await compressGraphicAssetFile(file, {
+        maxDim: assetMeta?.maxCompressDim ?? 1280,
+        preserveAlpha: assetMeta?.preserveAlpha ?? true,
+      });
+      const res = await uploadAdminGraphicAsset(
+        token,
+        assetKey,
+        {
+          dataUrl: compressed.dataUrl,
+          width: compressed.width,
+          height: compressed.height,
+        },
+        API_BASE_URL
+      );
+      setAdminConfig(res.adminConfig);
+      setPlayers((prev) =>
+        prev.map((p) => ({
+          ...p,
+          state: { ...p.state, adminConfig: res.adminConfig },
+        }))
+      );
+      pushToast('تم تحديث ملف الجرافيك وتفعيله مباشرة في اللعبة.', 'success');
+      return true;
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 401) {
+        handleUnauthorized(err.message);
+      } else {
+        pushToast(
+          err instanceof Error ? err.message : 'تعذر رفع ملف الجرافيك إلى الخادم.',
+          'error'
+        );
+      }
+      return false;
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleResetGraphicAsset = async (
+    assetKey: GameGraphicAssetKey
+  ): Promise<boolean> => {
+    const token = tokenRef.current;
+    if (!token) {
+      handleUnauthorized();
+      return false;
+    }
+    if (adminRole !== 'founder' && adminRole !== 'partner') {
+      pushToast('استعادة ملفات الجرافيك متاحة لـ أ. محمد و أ. سامي فقط.', 'error');
+      return false;
+    }
+
+    setBusyAction(true);
+    try {
+      const res = await resetAdminGraphicAsset(token, assetKey, API_BASE_URL);
+      setAdminConfig(res.adminConfig);
+      setPlayers((prev) =>
+        prev.map((p) => ({
+          ...p,
+          state: { ...p.state, adminConfig: res.adminConfig },
+        }))
+      );
+      pushToast('تمت استعادة ملف الجرافيك الافتراضي وتحديث اللعبة.', 'info');
+      return true;
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 401) {
+        handleUnauthorized(err.message);
+      } else {
+        pushToast(
+          err instanceof Error ? err.message : 'تعذر استعادة ملف الجرافيك الافتراضي.',
+          'error'
+        );
+      }
+      return false;
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleAdminReplyTicket = (
     accountId: string,
     ticketId: string,
@@ -821,7 +920,6 @@ export default function App() {
                       }`}
                     >
                       <div className="font-bold text-xs">{opt.title}</div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">{opt.subtitle}</div>
                     </button>
                   ))}
                 </div>
@@ -900,6 +998,10 @@ export default function App() {
             onReverseMarketOffer={handleAdminReverseMarketOffer}
             onToggleMarketFreeze={handleAdminToggleMarketFreeze}
             onUpdateAdminConfig={handleUpdateAdminConfig}
+            apiBaseUrl={API_BASE_URL}
+            gameAppUrl={GAME_APP_URL}
+            onUploadGraphicAsset={handleUploadGraphicAsset}
+            onResetGraphicAsset={handleResetGraphicAsset}
             onReplySupportTicket={handleAdminReplyTicket}
             onUpdateTicketStatus={handleAdminUpdateTicketStatus}
             onEnterGameAsAdmin={
