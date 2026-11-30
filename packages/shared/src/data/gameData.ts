@@ -5,6 +5,7 @@ import {
   CoopQuestDef,
   GameGraphicAssetMeta,
   GameServerConfig,
+  GameUiThemeConfig,
   GemPackageConfig,
   MarketOffer,
   MarketResourceId,
@@ -17,6 +18,7 @@ import {
   SpeedUpTierId,
   TerrainType,
   TicketStatus,
+  UiVisualPresetId,
   UnitType,
   WorldTile,
 } from '../types/game';
@@ -1088,6 +1090,97 @@ export function createDefaultMonthlyRewards(): MonthlyRewardDayConfig[] {
   return days;
 }
 
+export const DEFAULT_GAME_UI_THEME: GameUiThemeConfig = {
+  presetId: 'sovereign_blue',
+  menuLayout: 'classic_side',
+  sidebarPosition: 'right',
+  topbarStyle: 'standard',
+  cardStyle: 'glass_dark',
+  buttonShape: 'rounded',
+  primaryColor: '#1D4ED8',
+  accentColor: '#F59E0B',
+  surfaceBgColor: '#090F1E',
+  panelBgColor: '#101B33',
+  borderColor: '#334155',
+  textColor: '#F1F5F9',
+  panelRadiusPx: 16,
+  buttonRadiusPx: 12,
+  glassBlurPx: 14,
+  uiScalePct: 100,
+  customCss: '',
+};
+
+export const GAME_UI_THEME_PRESETS: Record<
+  UiVisualPresetId,
+  {
+    id: UiVisualPresetId;
+    name: string;
+    subtitle: string;
+    patch: Partial<GameUiThemeConfig>;
+  }
+> = {
+  sovereign_blue: {
+    id: 'sovereign_blue',
+    name: 'القيادة الزرقاء (الافتراضي)',
+    subtitle: 'المظهر الملكي الكلاسيكي بدرجات الأزرق الداكن والذهب.',
+    patch: {
+      presetId: 'sovereign_blue',
+      cardStyle: 'glass_dark',
+      primaryColor: '#1D4ED8',
+      accentColor: '#F59E0B',
+      surfaceBgColor: '#090F1E',
+      panelBgColor: '#101B33',
+      borderColor: '#334155',
+      textColor: '#F1F5F9',
+    },
+  },
+  royal_gold: {
+    id: 'royal_gold',
+    name: 'الأوبسيديان الذهبي الملكي',
+    subtitle: 'فخامة داكنة بحدود ذهبية دافئة وتوهج إمبراطوري.',
+    patch: {
+      presetId: 'royal_gold',
+      cardStyle: 'obsidian_gold',
+      primaryColor: '#B45309',
+      accentColor: '#FBBF24',
+      surfaceBgColor: '#0C0A09',
+      panelBgColor: '#1C1917',
+      borderColor: '#92400E',
+      textColor: '#FEF3C7',
+    },
+  },
+  emerald_empire: {
+    id: 'emerald_empire',
+    name: 'الإمبراطورية الزمردية',
+    subtitle: 'واجهة تكتيكية حديثة بألوان الزمرد والفيروز المعدني.',
+    patch: {
+      presetId: 'emerald_empire',
+      cardStyle: 'emerald_steel',
+      primaryColor: '#047857',
+      accentColor: '#34D399',
+      surfaceBgColor: '#041210',
+      panelBgColor: '#0B231E',
+      borderColor: '#065F46',
+      textColor: '#ECFDF5',
+    },
+  },
+  crimson_command: {
+    id: 'crimson_command',
+    name: 'غرفة العمليات القرمزية',
+    subtitle: 'طابع قيادي حربي بألوان الياقوت الداكن والنحاسي.',
+    patch: {
+      presetId: 'crimson_command',
+      cardStyle: 'solid_royal',
+      primaryColor: '#BE123C',
+      accentColor: '#FB923C',
+      surfaceBgColor: '#14080E',
+      panelBgColor: '#230F19',
+      borderColor: '#881337',
+      textColor: '#FFF1F2',
+    },
+  },
+};
+
 export const DEFAULT_ADMIN_CONFIG: AdminConfig = {
   gemPackages: DEFAULT_GEM_PACKAGES.map((p) => ({ ...p })),
   speedUpGemCosts: {
@@ -1139,6 +1232,7 @@ export const DEFAULT_ADMIN_CONFIG: AdminConfig = {
   monthlyRewards: createDefaultMonthlyRewards(),
   notificationsEnabled: true,
   graphicOverrides: {},
+  uiTheme: { ...DEFAULT_GAME_UI_THEME },
 };
 
 export const GAME_GRAPHIC_ASSETS_CATALOG: GameGraphicAssetMeta[] = [

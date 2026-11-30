@@ -5,6 +5,7 @@ import {
   CITY_PLOTS,
   DEFAULT_ADMIN_CONFIG,
   DEFAULT_GAME_SERVERS,
+  DEFAULT_GAME_UI_THEME,
   DEFAULT_PAYMENT_METHODS,
   FORTIFICATION_DEFENSE_POINTS,
   FORTIFICATION_UPGRADE_TABLE,
@@ -43,6 +44,7 @@ import {
   FinancialCategory,
   FinancialLogEntry,
   GameState,
+  GameUiThemeConfig,
   MaritimeState,
   MarketOffer,
   MarketResourceId,
@@ -58,6 +60,10 @@ import {
   SupportTicket,
   TicketAttachment,
   TicketStatus,
+  UiButtonShape,
+  UiCardSurfaceStyle,
+  UiMenuLayoutMode,
+  UiVisualPresetId,
   UnitType,
 } from '../types/game';
 
@@ -185,6 +191,92 @@ export const DEFAULT_REGISTRATION: PlayerRegistration = {
   acceptedPolicies: false,
 };
 
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{3,8}$/;
+const MENU_LAYOUT_MODES = new Set<UiMenuLayoutMode>([
+  'classic_side',
+  'compact_side',
+  'top_dock',
+  'floating_cards',
+]);
+const BUTTON_SHAPES = new Set<UiButtonShape>(['rounded', 'sharp', 'pill']);
+const CARD_SURFACE_STYLES = new Set<UiCardSurfaceStyle>([
+  'glass_dark',
+  'solid_royal',
+  'obsidian_gold',
+  'emerald_steel',
+]);
+const VISUAL_PRESETS = new Set<UiVisualPresetId>([
+  'sovereign_blue',
+  'royal_gold',
+  'emerald_empire',
+  'crimson_command',
+]);
+
+function safeHex(val: unknown, fallback: string): string {
+  return typeof val === 'string' && HEX_COLOR_REGEX.test(val.trim()) ? val.trim() : fallback;
+}
+
+function clampInt(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function sanitizeCustomUiCss(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let css = raw.slice(0, 16_000);
+  // Prevent HTML / style-tag breakout
+  css = css.replace(/[<>]/g, '');
+  // Block external imports, script schemes, legacy bindings, and url() network fetches
+  css = css.replace(/@(?:import|charset|namespace)\b[^;]*(?:;|$)/gi, '');
+  css = css.replace(/expression\s*\(/gi, '/* blocked */(');
+  css = css.replace(/behavior\s*:/gi, '/* blocked */:');
+  css = css.replace(/-moz-binding\s*:/gi, '/* blocked */:');
+  css = css.replace(/(?:javascript|vbscript)\s*:/gi, '/* blocked */:');
+  css = css.replace(/url\s*\([^)]*\)/gi, 'none');
+  return css;
+}
+
+export function normalizeGameUiTheme(
+  raw?: Partial<GameUiThemeConfig> | null
+): GameUiThemeConfig {
+  const src = raw ?? {};
+  return {
+    presetId: VISUAL_PRESETS.has(src.presetId as UiVisualPresetId)
+      ? (src.presetId as UiVisualPresetId)
+      : DEFAULT_GAME_UI_THEME.presetId,
+    menuLayout: MENU_LAYOUT_MODES.has(src.menuLayout as UiMenuLayoutMode)
+      ? (src.menuLayout as UiMenuLayoutMode)
+      : DEFAULT_GAME_UI_THEME.menuLayout,
+    sidebarPosition: src.sidebarPosition === 'left' ? 'left' : 'right',
+    topbarStyle:
+      src.topbarStyle === 'compact' || src.topbarStyle === 'elevated'
+        ? src.topbarStyle
+        : 'standard',
+    cardStyle: CARD_SURFACE_STYLES.has(src.cardStyle as UiCardSurfaceStyle)
+      ? (src.cardStyle as UiCardSurfaceStyle)
+      : DEFAULT_GAME_UI_THEME.cardStyle,
+    buttonShape: BUTTON_SHAPES.has(src.buttonShape as UiButtonShape)
+      ? (src.buttonShape as UiButtonShape)
+      : DEFAULT_GAME_UI_THEME.buttonShape,
+    primaryColor: safeHex(src.primaryColor, DEFAULT_GAME_UI_THEME.primaryColor),
+    accentColor: safeHex(src.accentColor, DEFAULT_GAME_UI_THEME.accentColor),
+    surfaceBgColor: safeHex(src.surfaceBgColor, DEFAULT_GAME_UI_THEME.surfaceBgColor),
+    panelBgColor: safeHex(src.panelBgColor, DEFAULT_GAME_UI_THEME.panelBgColor),
+    borderColor: safeHex(src.borderColor, DEFAULT_GAME_UI_THEME.borderColor),
+    textColor: safeHex(src.textColor, DEFAULT_GAME_UI_THEME.textColor),
+    panelRadiusPx: clampInt(src.panelRadiusPx, 0, 28, DEFAULT_GAME_UI_THEME.panelRadiusPx),
+    buttonRadiusPx: clampInt(src.buttonRadiusPx, 0, 24, DEFAULT_GAME_UI_THEME.buttonRadiusPx),
+    glassBlurPx: clampInt(src.glassBlurPx, 0, 24, DEFAULT_GAME_UI_THEME.glassBlurPx),
+    uiScalePct: clampInt(src.uiScalePct, 88, 115, DEFAULT_GAME_UI_THEME.uiScalePct),
+    customCss: sanitizeCustomUiCss(src.customCss),
+    ...(typeof src.updatedBy === 'string' ? { updatedBy: src.updatedBy.slice(0, 60) } : {}),
+    ...(typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt)
+      ? { updatedAt: Math.floor(src.updatedAt) }
+      : {}),
+  };
+}
+
 export function cloneAdminConfig(cfg: AdminConfig): AdminConfig {
   const defaultPm = DEFAULT_PAYMENT_METHODS;
   const pm = cfg.paymentMethods ?? defaultPm;
@@ -211,6 +303,7 @@ export function cloneAdminConfig(cfg: AdminConfig): AdminConfig {
     },
     monthlyRewards: cfg.monthlyRewards.map((d) => ({ ...d })),
     graphicOverrides: cfg.graphicOverrides ? { ...cfg.graphicOverrides } : {},
+    uiTheme: normalizeGameUiTheme(cfg.uiTheme),
   };
 }
 
@@ -585,6 +678,7 @@ export function hydrateLoadedState(
             graphicOverrides: savedCfg.graphicOverrides
               ? { ...savedCfg.graphicOverrides }
               : {},
+            uiTheme: normalizeGameUiTheme(savedCfg.uiTheme),
           }
         : cloneAdminConfig(DEFAULT_ADMIN_CONFIG),
       selectedServerId:

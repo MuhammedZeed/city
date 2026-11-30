@@ -492,6 +492,33 @@ export interface MonthlyRewardDayConfig {
   vipSpeedUpTier?: SpeedUpTierId;
 }
 
+export type UiMenuLayoutMode = 'classic_side' | 'compact_side' | 'top_dock' | 'floating_cards';
+export type UiButtonShape = 'rounded' | 'sharp' | 'pill';
+export type UiCardSurfaceStyle = 'glass_dark' | 'solid_royal' | 'obsidian_gold' | 'emerald_steel';
+export type UiVisualPresetId = 'sovereign_blue' | 'royal_gold' | 'emerald_empire' | 'crimson_command';
+
+export interface GameUiThemeConfig {
+  presetId: UiVisualPresetId;
+  menuLayout: UiMenuLayoutMode;
+  sidebarPosition: 'right' | 'left';
+  topbarStyle: 'standard' | 'compact' | 'elevated';
+  cardStyle: UiCardSurfaceStyle;
+  buttonShape: UiButtonShape;
+  primaryColor: string;
+  accentColor: string;
+  surfaceBgColor: string;
+  panelBgColor: string;
+  borderColor: string;
+  textColor: string;
+  panelRadiusPx: number;
+  buttonRadiusPx: number;
+  glassBlurPx: number;
+  uiScalePct: number;
+  customCss: string;
+  updatedBy?: string;
+  updatedAt?: number;
+}
+
 export interface AdminConfig {
   gemPackages: GemPackageConfig[];
   speedUpGemCosts: Record<SpeedUpTierId, number>;
@@ -519,6 +546,7 @@ export interface AdminConfig {
   monthlyRewards: MonthlyRewardDayConfig[];
   notificationsEnabled: boolean;
   graphicOverrides?: Partial<Record<GameGraphicAssetKey, GameGraphicOverrideMeta>>;
+  uiTheme?: GameUiThemeConfig;
 }
 
 export interface PaymentOrder {
