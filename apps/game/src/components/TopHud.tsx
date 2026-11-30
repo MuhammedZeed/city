@@ -31,6 +31,7 @@ import {
   getTotalStoredResources,
   isAttackBoostActive,
   isDefenseBoostActive,
+  normalizeGameUiTheme,
   resolveApiBaseUrl,
   resolveGameGraphicUrl,
 } from '@enginora/shared';
@@ -93,9 +94,18 @@ export const TopHud: React.FC<TopHudProps> = ({
   const cityPoints = getCityPoints(state);
   const totalGems = getTotalGems(state);
   const canClaimDailyMonthly = state.monthlyRewards.lastClaimKsaDayKey !== getKsaDayKey(now);
+  const uiTheme = normalizeGameUiTheme(state.adminConfig?.uiTheme);
+  const topbarStyleClass =
+    uiTheme.topbarStyle === 'compact'
+      ? 'py-1 sm:py-1.5'
+      : uiTheme.topbarStyle === 'elevated'
+        ? 'py-2 sm:py-3 shadow-xl shadow-slate-950/60 border-b-2'
+        : 'py-1.5 sm:py-2.5';
 
   return (
-    <header className="w-full bg-[#090F1E]/95 backdrop-blur-md border-b border-slate-800/90 px-2.5 sm:px-5 py-1.5 sm:py-2.5 [@media(max-height:500px)]:py-1.5 shrink-0 z-30">
+    <header
+      className={`eng-topbar w-full bg-[#090F1E]/95 backdrop-blur-md border-b border-slate-800/90 px-2.5 sm:px-5 ${topbarStyleClass} [@media(max-height:500px)]:py-1.5 shrink-0 z-30`}
+    >
       <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 sm:gap-3">
         {/* Zone 1: Brand + Commander + Main Building */}
         <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">

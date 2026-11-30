@@ -30,6 +30,7 @@ import {
 import { MonthlyRewardsView, StoreView } from './components/ShopAndMonthlyViews';
 import { SidebarNav } from './components/SidebarNav';
 import { SupportView } from './components/SupportView';
+import { ThemeRuntimeStyle } from './components/ThemeRuntimeStyle';
 import { TopHud } from './components/TopHud';
 import { WorldMapView } from './components/WorldMapView';
 import {
@@ -48,6 +49,7 @@ import {
   createInitialState,
   hydrateLoadedState,
   newReceiptId,
+  normalizeGameUiTheme,
   readLegacyLocalState,
   resolveApiBaseUrl,
   stripInlineReceiptPreviews,
@@ -1694,10 +1696,19 @@ export default function App() {
     }
   };
 
+  const uiTheme = normalizeGameUiTheme(state.adminConfig?.uiTheme);
+  const middleWorkspaceLayoutClass =
+    uiTheme.menuLayout === 'top_dock'
+      ? 'flex-1 min-h-0 flex flex-col overflow-hidden relative'
+      : uiTheme.sidebarPosition === 'left'
+        ? 'flex-1 min-h-0 flex flex-col md:flex-row-reverse overflow-hidden relative'
+        : 'flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden relative';
+
   // Player Registration, Login & Server Gate
   if (!authToken || state.registration.status !== 'approved' || !isServerOpen) {
     return (
       <div className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#060B17]">
+        <ThemeRuntimeStyle adminConfig={state.adminConfig} />
         <PlayerAuthScreen
           state={state}
           authToken={authToken}
@@ -1729,7 +1740,8 @@ export default function App() {
   }
 
   return (
-    <div className="h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#080F1E] text-slate-100">
+    <div className="eng-shell h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#080F1E] text-slate-100">
+      <ThemeRuntimeStyle adminConfig={state.adminConfig} />
 
       {/* Top Bar HUD */}
       <TopHud
@@ -1749,7 +1761,7 @@ export default function App() {
       />
 
       {/* Middle Workspace */}
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden relative">
+      <div className={middleWorkspaceLayoutClass}>
         {/* Sidebar */}
         <SidebarNav
           state={state}
@@ -1761,7 +1773,7 @@ export default function App() {
         />
 
         {/* Active View Content */}
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden relative">
+        <main className="eng-main-stage flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden relative">
           {activeSection === 'city' && (
             <>
               <div className="flex-1 min-w-0 min-h-0 relative">

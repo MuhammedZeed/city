@@ -264,7 +264,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
   return (
     <div
       dir="rtl"
-      className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#050A16] text-slate-100 flex flex-col touch-pan-y"
+      className="eng-auth-screen relative min-h-[100dvh] w-full overflow-x-clip bg-[#050A16] text-slate-100 flex flex-col touch-pan-y"
     >
       {/* Sovereign Head-of-State Strategic Background */}
       <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
@@ -317,7 +317,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start lg:items-center my-auto">
           {/* Right Column (RTL): Registration / Login Gate */}
           <div className="lg:col-span-7 xl:col-span-6 min-w-0 w-full">
-            <div className="rounded-2xl bg-[#0B1325]/92 backdrop-blur-xl border border-slate-700/65 shadow-2xl p-4 sm:p-6 md:p-7 space-y-4 sm:space-y-5">
+            <div className="eng-auth-card rounded-2xl bg-[#0B1325]/92 backdrop-blur-xl border border-slate-700/65 shadow-2xl p-4 sm:p-6 md:p-7 space-y-4 sm:space-y-5">
               {/* Server Selector & Live Gate Status */}
               {servers.length > 0 && (
                 <div className="p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 space-y-2.5 text-xs">
@@ -1007,7 +1007,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                       <button
                         type="submit"
                         disabled={busy}
-                        className="w-full min-h-[46px] px-5 py-3 rounded-xl font-bold text-sm shadow-lg transition-colors bg-[#1D4ED8] hover:bg-blue-600 disabled:opacity-60 text-white"
+                        className="eng-btn-primary w-full min-h-[46px] px-5 py-3 rounded-xl font-bold text-sm shadow-lg transition-colors bg-[#1D4ED8] hover:bg-blue-600 disabled:opacity-60 text-white"
                       >
                         {busy ? 'جارٍ التحقق والدخول...' : 'دخول إلى الحساب'}
                       </button>
@@ -1036,19 +1036,19 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
+              <div className="eng-auth-card rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
                 <div className="text-xs font-bold text-amber-300">بداية متكافئة</div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
                   المبنى الرئيسي مستوى 1 وحماية مبتدئ 14 يومًا لجميع القادة الجدد.
                 </p>
               </div>
-              <div className="rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
+              <div className="eng-auth-card rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
                 <div className="text-xs font-bold text-sky-300">توثيق العضوية</div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
                   مراجعة كل طلب تسجيل وصورة الفاتورة لضمان بيئة تنافسية منظمة.
                 </p>
               </div>
-              <div className="rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
+              <div className="eng-auth-card rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
                 <div className="text-xs font-bold text-emerald-300">لعب وتنافس مستمر</div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
                   مستشارون متاحون على مدار الساعة، تحالفات، وأسطول بحري وتجاري متكامل.
