@@ -799,7 +799,7 @@ export const AdminDashboardView: React.FC<{
               {adminRole === 'founder'
                 ? 'أ. محمد يملك صلاحية كاملة على السيرفرات، اعتماد المدفوعات والتسجيلات، الأسعار، كلمات المرور، والنسخ الاحتياطي.'
                 : adminRole === 'partner'
-                  ? 'أ. سامي يملك صلاحية تعديل السيرفرات، اعتماد المدفوعات والتسجيلات، تعديل الأسعار ووسائل الدفع المتاحة، تطوير وصيانة ملفات الجرافيك، إدارة اللاعبين والسوق والدعم.'
+                  ? 'أ. سامي يملك صلاحية تعديل السيرفرات، اعتماد المدفوعات والتسجيلات، تعديل الأسعار ووسائل الدفع المتاحة، تطوير وصيانة الجرافيك والقوائم، إدارة اللاعبين والسوق والدعم.'
                   : 'الدعم الفني يطّلع على تذاكر اللاعبين والهويات الأساسية للرد عليها فقط؛ البيانات المالية وإيصالات الدفع محجوبة تلقائيًا من الخادم.'}
             </p>
           </div>
@@ -3178,7 +3178,7 @@ export const AdminDashboardView: React.FC<{
           </div>
         )}
 
-        {/* TAB: Development & Maintenance (Graphics Assets) */}
+        {/* TAB: Development & Maintenance (UI Studio + Graphics Assets) */}
         {tab === 'development' && canEditPlatform && (
           <DevelopmentGraphicsTab
             adminConfig={adminConfig}
@@ -3187,6 +3187,11 @@ export const AdminDashboardView: React.FC<{
             busyAction={busyAction}
             onUploadGraphic={onUploadGraphicAsset}
             onResetGraphic={onResetGraphicAsset}
+            onSaveUiTheme={(theme, summary) =>
+              Promise.resolve(onUpdateAdminConfig({ uiTheme: theme }, summary)).then(
+                (res) => res !== false
+              )
+            }
           />
         )}
 

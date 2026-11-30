@@ -4,6 +4,7 @@ import {
   Eye,
   Image as ImageIcon,
   Layers,
+  Layout,
   Map as MapIcon,
   Paintbrush,
   RotateCcw,
@@ -18,9 +19,11 @@ import {
   GAME_GRAPHIC_ASSETS_CATALOG,
   GameGraphicAssetKey,
   GameGraphicCategory,
+  GameUiThemeConfig,
   formatKsaDateTime,
   resolveGameGraphicUrl,
 } from '@enginora/shared';
+import { UiThemeStudioPanel } from './UiThemeStudioPanel';
 
 interface DevelopmentGraphicsTabProps {
   adminConfig: AdminConfig;
@@ -29,6 +32,7 @@ interface DevelopmentGraphicsTabProps {
   busyAction?: boolean;
   onUploadGraphic: (assetKey: GameGraphicAssetKey, file: File) => Promise<boolean>;
   onResetGraphic: (assetKey: GameGraphicAssetKey) => Promise<boolean>;
+  onSaveUiTheme: (theme: GameUiThemeConfig, summary: string) => Promise<boolean>;
 }
 
 const CATEGORY_TABS: {
@@ -49,7 +53,9 @@ export const DevelopmentGraphicsTab: React.FC<DevelopmentGraphicsTabProps> = ({
   busyAction = false,
   onUploadGraphic,
   onResetGraphic,
+  onSaveUiTheme,
 }) => {
+  const [subTab, setSubTab] = useState<'ui_studio' | 'graphics'>('ui_studio');
   const [category, setCategory] = useState<'all' | GameGraphicCategory>('all');
   const [search, setSearch] = useState('');
   const [activeAssetKey, setActiveAssetKey] = useState<GameGraphicAssetKey | null>(null);
@@ -159,37 +165,86 @@ export const DevelopmentGraphicsTab: React.FC<DevelopmentGraphicsTabProps> = ({
 
   return (
     <div className="space-y-4 text-xs">
-      {/* Header & Guidelines */}
-      <div className="glass-panel p-4 sm:p-5 rounded-2xl border border-amber-500/35 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm sm:text-base font-bold text-amber-300 flex items-center gap-2">
-              <Paintbrush className="w-4 h-4" />
-              <span>تطوير وصيانة ملفات الجرافيك للعبة</span>
-            </h3>
-            <p className="text-[11px] text-slate-300 mt-1">
-              معاينة وتنزيل وتحديث جميع الأصول البصرية في اللعبة (المباني، الخرائط، والشخصيات). أي ملف يتم رفعه هنا ينعكس تلقائيًا داخل اللعبة لجميع اللاعبين دون الحاجة للوصول إلى ملفات الكود المصدرية.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 font-num">
-            <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200">
-              إجمالي الملفات: <strong className="text-amber-300">{GAME_GRAPHIC_ASSETS_CATALOG.length}</strong>
-            </div>
-            <div className="px-3 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-200">
-              ملفات مطوّرة: <strong>{customizedCount}</strong>
-            </div>
-          </div>
+      {/* Sub-Tab Switcher inside Development & Maintenance */}
+      <div className="glass-panel p-3 sm:p-4 rounded-2xl border border-amber-500/35 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm sm:text-base font-bold text-amber-300 flex items-center gap-2">
+            <Paintbrush className="w-4 h-4" />
+            <span>استوديو التطوير والصيانة المرئية للعبة</span>
+          </h3>
+          <p className="text-[11px] text-slate-300 mt-0.5">
+            تطوير الجرافيك وتخصيص القوائم والأزرار وطريقة عرض صفحات اللعبة من الداخل والخارج، مع تطبيق فوري في اللعبة.
+          </p>
         </div>
 
-        <div className="p-3 rounded-xl bg-sky-950/35 border border-sky-500/30 text-[11px] text-sky-200 leading-relaxed flex items-start gap-2">
-          <Sparkles className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
-          <div>
-            <strong>ملاحظة التطوير:</strong> لصور المباني يُنصح برفع ملف PNG بخلفية شفافة أو JPG بخلفية بيضاء موحّدة ليتم دمجها بسلاسة فوق خريطة المدينة. ولصورة «أرضية وخريطة المدينة الرئيسية» حافظ على توزيع مواضع المربعات حتى تتطابق المباني مع مواقعها بدقة.
-          </div>
-        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSubTab('ui_studio')}
+            className={`min-h-[40px] px-3.5 py-2 rounded-xl font-bold flex items-center gap-2 border transition-colors ${
+              subTab === 'ui_studio'
+                ? 'bg-[#1D4ED8] border-blue-400 text-white shadow'
+                : 'bg-slate-900/90 border-slate-700 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Layout className="w-4 h-4" />
+            <span>تصميم القوائم والأزرار والصفحات (معاينة + كود)</span>
+          </button>
 
-        {/* Category Filter + Search */}
+          <button
+            type="button"
+            onClick={() => setSubTab('graphics')}
+            className={`min-h-[40px] px-3.5 py-2 rounded-xl font-bold flex items-center gap-2 border transition-colors ${
+              subTab === 'graphics'
+                ? 'bg-[#1D4ED8] border-blue-400 text-white shadow'
+                : 'bg-slate-900/90 border-slate-700 text-slate-300 hover:text-white'
+            }`}
+          >
+            <ImageIcon className="w-4 h-4" />
+            <span>ملفات الجرافيك والصور ({GAME_GRAPHIC_ASSETS_CATALOG.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {subTab === 'ui_studio' ? (
+        <UiThemeStudioPanel
+          adminConfig={adminConfig}
+          busyAction={busyAction}
+          onSaveUiTheme={onSaveUiTheme}
+        />
+      ) : (
+        <>
+          {/* Header & Guidelines */}
+          <div className="glass-panel p-4 sm:p-5 rounded-2xl border border-amber-500/35 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                  <Paintbrush className="w-4 h-4" />
+                  <span>ملفات الجرافيك للمباني والخرائط والشخصيات</span>
+                </h4>
+                <p className="text-[11px] text-slate-300 mt-1">
+                  معاينة وتنزيل وتحديث جميع الأصول البصرية في اللعبة (المباني، الخرائط، والشخصيات). أي ملف يتم رفعه هنا ينعكس تلقائيًا داخل اللعبة لجميع اللاعبين.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 font-num">
+                <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200">
+                  إجمالي الملفات: <strong className="text-amber-300">{GAME_GRAPHIC_ASSETS_CATALOG.length}</strong>
+                </div>
+                <div className="px-3 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-200">
+                  ملفات مطوّرة: <strong>{customizedCount}</strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-sky-950/35 border border-sky-500/30 text-[11px] text-sky-200 leading-relaxed flex items-start gap-2">
+              <Sparkles className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+              <div>
+                <strong>ملاحظة التطوير:</strong> لصور المباني يُنصح برفع ملف PNG بخلفية شفافة أو JPG بخلفية بيضاء موحّدة ليتم دمجها بسلاسة فوق خريطة المدينة. ولصورة «أرضية وخريطة المدينة الرئيسية» حافظ على توزيع مواضع المربعات حتى تتطابق المباني مع مواقعها بدقة.
+              </div>
+            </div>
+
+            {/* Category Filter + Search */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {CATEGORY_TABS.map((ct) => {
@@ -428,6 +483,8 @@ export const DevelopmentGraphicsTab: React.FC<DevelopmentGraphicsTabProps> = ({
             />
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
