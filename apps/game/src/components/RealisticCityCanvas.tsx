@@ -1,29 +1,40 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor,
+  Building2,
   Compass,
   Flame,
   HeartPulse,
   Landmark,
   Maximize2,
+  Moon,
   Ship,
   Shield,
+  Sparkles,
+  Sun,
+  Sunrise,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import {
   BUILDINGS_META,
+  BuildingType,
   CITY_PLOTS,
+  CityPlotDef,
+  GameState,
   PRODUCTION_RATES_PER_HOUR,
-} from '@enginora/shared';
-import {
+  PlacedBuilding,
   formatDuration,
   getExposedExcessResources,
   resolveApiBaseUrl,
   resolveGameGraphicUrl,
 } from '@enginora/shared';
-import { BuildingType, CityPlotDef, GameState, PlacedBuilding } from '@enginora/shared';
 import { useTransparentBuildingSprites } from '../utils/spriteProcessor';
+import {
+  AtmosphereMode,
+  CityLivingEntityHover,
+  CityLivingWorldLayer,
+} from './CityLivingWorldLayer';
 import {
   CoastalWaterLayer,
   STAGE_H,
@@ -74,6 +85,22 @@ function plotToUV(plot: CityPlotDef): { u: number; v: number } {
   return { u: pair[0], v: pair[1] };
 }
 
+function getDefaultZoom(): number {
+  if (typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 500)) {
+    return 0.58;
+  }
+  return 0.92;
+}
+
+function clampCamPan(x: number, y: number, zoom: number): { x: number; y: number } {
+  const maxX = Math.max(320, STAGE_W * zoom * 0.36);
+  const maxY = Math.max(190, STAGE_H * zoom * 0.36);
+  return {
+    x: Math.max(-maxX, Math.min(maxX, x)),
+    y: Math.max(-maxY, Math.min(maxY, y)),
+  };
+}
+
 export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
   state,
   now,
@@ -89,14 +116,27 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
     state.adminConfig,
     resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
   );
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const defaultZoom =
-    typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 500)
-      ? 0.54
-      : 0.84;
-  const [zoom, setZoom] = useState(defaultZoom);
+  const initialZoom = useMemo(() => getDefaultZoom(), []);
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+
+  const targetCamRef = useRef({ x: 0, y: 0, zoom: initialZoom });
+  const currentCamRef = useRef({ x: 0, y: 0, zoom: initialZoom });
+
+  const [atmosphereMode, setAtmosphereMode] = useState<AtmosphereMode>('auto');
+  const [livePhase, setLivePhase] = useState<'day' | 'dusk' | 'night'>('day');
+
   const [hoveredPlotId, setHoveredPlotId] = useState<string | null>(null);
   const [hoveredWaterEntity, setHoveredWaterEntity] = useState<WaterHoverEntity | null>(null);
+  const [hoveredLivingEntity, setHoveredLivingEntity] = useState<CityLivingEntityHover | null>(
+    null
+  );
+
+  const livingHitTestRef = useRef<((x: number, y: number) => CityLivingEntityHover | null) | null>(
+    null
+  );
+  const lastLivingHoverIdRef = useRef<string | null>(null);
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
@@ -115,6 +155,130 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
     lastY: 0,
     moved: false,
   });
+
+  // Smooth spring/damped RAF loop driving transform directly on stageRef
+  useEffect(() => {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let rafId = 0;
+    let prevMs = performance.now();
+
+    const applyTransform = (cam: { x: number; y: number; zoom: number }) => {
+      const el = stageRef.current;
+      if (!el) return;
+      el.style.transform = `translate3d(${cam.x.toFixed(2)}px, ${cam.y.toFixed(
+        2
+      )}px, 0) scale(${cam.zoom.toFixed(4)})`;
+    };
+
+    applyTransform(currentCamRef.current);
+
+    const tick = (nowMs: number) => {
+      const dt = Math.min(0.05, Math.max(0.004, (nowMs - prevMs) / 1000));
+      prevMs = nowMs;
+
+      const t = targetCamRef.current;
+      const c = currentCamRef.current;
+
+      if (reducedMotion) {
+        c.x = t.x;
+        c.y = t.y;
+        c.zoom = t.zoom;
+        applyTransform(c);
+      } else {
+        const stiffness = dragRef.current.active ? 28 : 11.5;
+        const alpha = 1 - Math.exp(-stiffness * dt);
+        const dx = t.x - c.x;
+        const dy = t.y - c.y;
+        const dz = t.zoom - c.zoom;
+        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 || Math.abs(dz) > 0.0002) {
+          c.x += dx * alpha;
+          c.y += dy * alpha;
+          c.zoom += dz * alpha;
+          applyTransform(c);
+        } else if (c.x !== t.x || c.y !== t.y || c.zoom !== t.zoom) {
+          c.x = t.x;
+          c.y = t.y;
+          c.zoom = t.zoom;
+          applyTransform(c);
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  const flyToUV = useCallback((u: number, v: number, zoom: number) => {
+    const clampedZoom = Math.max(0.5, Math.min(1.85, zoom));
+    const dxStage = (u - 0.5) * STAGE_W;
+    const dyStage = (v - 0.5) * STAGE_H;
+    const clamped = clampCamPan(-dxStage * clampedZoom, -dyStage * clampedZoom, clampedZoom);
+    targetCamRef.current = {
+      x: clamped.x,
+      y: clamped.y,
+      zoom: clampedZoom,
+    };
+  }, []);
+
+  const stepZoomAnchored = useCallback((deltaZoom: number, clientX?: number, clientY?: number) => {
+    const t = targetCamRef.current;
+    const nextZoom = Math.max(0.5, Math.min(1.85, Number((t.zoom + deltaZoom).toFixed(3))));
+    if (nextZoom === t.zoom) return;
+
+    const vp = viewportRef.current;
+    if (vp && clientX !== undefined && clientY !== undefined) {
+      const rect = vp.getBoundingClientRect();
+      const cx = clientX - (rect.left + rect.width * 0.5);
+      const cy = clientY - (rect.top + rect.height * 0.5);
+      const ratio = nextZoom / t.zoom;
+      const nextX = cx - (cx - t.x) * ratio;
+      const nextY = cy - (cy - t.y) * ratio;
+      const clamped = clampCamPan(nextX, nextY, nextZoom);
+      targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
+    } else {
+      const ratio = nextZoom / t.zoom;
+      const clamped = clampCamPan(t.x * ratio, t.y * ratio, nextZoom);
+      targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
+    }
+  }, []);
+
+  // Keyboard Arrow / WASD smooth panning
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const activeTag = (document.activeElement?.tagName || '').toUpperCase();
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+        return;
+      }
+      const step = 70;
+      const t = targetCamRef.current;
+      let dx = 0;
+      let dy = 0;
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') dx = step;
+      else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') dx = -step;
+      else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') dy = step;
+      else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') dy = -step;
+      else if (e.key === '=' || e.key === '+') {
+        stepZoomAnchored(0.14);
+        return;
+      } else if (e.key === '-' || e.key === '_') {
+        stepZoomAnchored(-0.14);
+        return;
+      } else {
+        return;
+      }
+      e.preventDefault();
+      const clamped = clampCamPan(t.x + dx, t.y + dy, t.zoom);
+      targetCamRef.current = { ...t, x: clamped.x, y: clamped.y };
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [stepZoomAnchored]);
 
   const hasExposedExcess = getExposedExcessResources(state).excessTotal > 0;
 
@@ -141,6 +305,17 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
       uv: plotToUV(plot),
     })).sort((a, b) => a.uv.v - b.uv.v);
   }, []);
+
+  const resolveStagePoint = (clientX: number, clientY: number) => {
+    const el = stageRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * STAGE_W,
+      y: ((clientY - rect.top) / rect.height) * STAGE_H,
+    };
+  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -170,6 +345,18 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active && livingHitTestRef.current) {
+      const stagePt = resolveStagePoint(e.clientX, e.clientY);
+      if (stagePt) {
+        const hit = livingHitTestRef.current(stagePt.x, stagePt.y);
+        const nextId = hit?.id ?? null;
+        if (nextId !== lastLivingHoverIdRef.current) {
+          lastLivingHoverIdRef.current = nextId;
+          setHoveredLivingEntity(hit);
+        }
+      }
+    }
+
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -182,15 +369,12 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
 
       if (prev && prev.dist > 8) {
         const ratio = dist / prev.dist;
-        setZoom((z) =>
-          Math.max(0.42, Math.min(1.75, Number((z * ratio).toFixed(3))))
-        );
+        const t = targetCamRef.current;
+        const nextZoom = Math.max(0.5, Math.min(1.85, Number((t.zoom * ratio).toFixed(3))));
         const mdx = midX - prev.midX;
         const mdy = midY - prev.midY;
-        setPan((p) => ({
-          x: Math.max(-360, Math.min(360, p.x + mdx)),
-          y: Math.max(-220, Math.min(220, p.y + mdy)),
-        }));
+        const clamped = clampCamPan(t.x + mdx, t.y + mdy, nextZoom);
+        targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
       }
       dragRef.current.moved = true;
       pinchRef.current = { dist, midX, midY };
@@ -207,10 +391,9 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
     const stepDy = e.clientY - dragRef.current.lastY;
     dragRef.current.lastX = e.clientX;
     dragRef.current.lastY = e.clientY;
-    setPan((p) => ({
-      x: Math.max(-360, Math.min(360, p.x + stepDx)),
-      y: Math.max(-220, Math.min(220, p.y + stepDy)),
-    }));
+    const t = targetCamRef.current;
+    const clamped = clampCamPan(t.x + stepDx, t.y + stepDy, t.zoom);
+    targetCamRef.current = { ...t, x: clamped.x, y: clamped.y };
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -232,10 +415,29 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
     }
   };
 
+  const handleViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (dragRef.current.moved || !livingHitTestRef.current) return;
+    const stagePt = resolveStagePoint(e.clientX, e.clientY);
+    if (!stagePt) return;
+    const hit = livingHitTestRef.current(stagePt.x, stagePt.y);
+    if (hit?.targetPlotId) {
+      onSelectPlot(hit.targetPlotId);
+    }
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const t = targetCamRef.current;
+    if (t.zoom >= 1.15) {
+      flyToUV(0.5, 0.5, getDefaultZoom());
+      return;
+    }
+    stepZoomAnchored(0.32, e.clientX, e.clientY);
+  };
+
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.08 : -0.08;
-    setZoom((z) => Math.max(0.42, Math.min(1.75, Number((z + delta).toFixed(2)))));
+    const delta = e.deltaY < 0 ? 0.11 : -0.11;
+    stepZoomAnchored(delta, e.clientX, e.clientY);
   };
 
   const hoveredInfo = useMemo(() => {
@@ -275,6 +477,13 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
       };
     }
 
+    if (hoveredLivingEntity) {
+      return {
+        title: hoveredLivingEntity.title,
+        subtitle: hoveredLivingEntity.subtitle,
+      };
+    }
+
     if (hoveredWaterEntity) {
       return {
         title: hoveredWaterEntity.title,
@@ -283,7 +492,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
     }
 
     return null;
-  }, [hoveredPlotId, hoveredWaterEntity, buildingByPlot, pendingBuildType]);
+  }, [hoveredPlotId, hoveredLivingEntity, hoveredWaterEntity, buildingByPlot, pendingBuildType]);
 
   const seaportBuilding = buildingByPlot.get('p-seaport');
   const offshoreBuilding = buildingByPlot.get('p-offshore');
@@ -298,17 +507,55 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
       offshoreBuilding.status !== 'CONSTRUCTING'
   );
 
+  const spriteLightingFilter =
+    livePhase === 'night'
+      ? 'brightness(0.84) contrast(1.08) saturate(1.06) drop-shadow(0 10px 12px rgba(2,6,23,0.72))'
+      : livePhase === 'dusk'
+        ? 'brightness(0.95) sepia(0.08) saturate(1.12) drop-shadow(0 8px 12px rgba(15,23,42,0.56))'
+        : 'brightness(1.01) contrast(1.04) saturate(1.06) drop-shadow(0 6px 10px rgba(15,23,42,0.42))';
+
+  const cycleAtmosphere = () => {
+    const order: AtmosphereMode[] = ['auto', 'day', 'dusk', 'night'];
+    const idx = order.indexOf(atmosphereMode);
+    setAtmosphereMode(order[(idx + 1) % order.length]);
+  };
+
+  const activeAtmoMeta = {
+    auto: { label: 'تلقائي', Icon: Sparkles },
+    day: { label: 'نهار', Icon: Sun },
+    dusk: { label: 'غسق', Icon: Sunrise },
+    night: { label: 'ليل', Icon: Moon },
+  }[atmosphereMode];
+
   return (
     <div
+      ref={viewportRef}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      onPointerLeave={handlePointerUp}
+      onPointerLeave={(e) => {
+        handlePointerUp(e);
+        if (lastLivingHoverIdRef.current !== null) {
+          lastLivingHoverIdRef.current = null;
+          setHoveredLivingEntity(null);
+        }
+      }}
+      onClick={handleViewportClick}
+      onDoubleClick={handleDoubleClick}
       onWheel={handleWheel}
-      className={`relative w-full h-full min-h-0 overflow-hidden select-none touch-none active:cursor-grabbing bg-[#2A4A1D] ${
-        hoveredWaterEntity ? 'cursor-pointer' : 'cursor-grab'
+      className={`relative w-full h-full min-h-0 overflow-hidden select-none touch-none active:cursor-grabbing ${
+        hoveredWaterEntity || hoveredLivingEntity ? 'cursor-pointer' : 'cursor-grab'
       }`}
+      style={{
+        // Seamless multi-direction environmental surround matching ocean top-right & lush forest left/bottom
+        background:
+          livePhase === 'night'
+            ? 'radial-gradient(circle at 82% 16%, #0D2D4D 0%, #0A1B33 38%, #0C1A19 72%, #08121E 100%)'
+            : livePhase === 'dusk'
+              ? 'radial-gradient(circle at 82% 16%, #144361 0%, #1B383B 42%, #1D3521 75%, #122118 100%)'
+              : 'radial-gradient(circle at 82% 16%, #185B7B 0%, #24574A 36%, #2C5121 70%, #1F3B19 100%)',
+      }}
     >
       {/* Pending Build Banner */}
       {pendingBuildType && (
@@ -319,32 +566,41 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           <button
             type="button"
             onClick={onCancelPendingBuild}
-            className="min-h-[36px] px-3 py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 whitespace-nowrap shrink-0"
+            className="min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 whitespace-nowrap shrink-0"
           >
             إلغاء
           </button>
         </div>
       )}
 
+      {/* Coordinates Badge cleanly placed Top-Left (zero collision with bottom-right AdvisorWidget) */}
+      <div className="hidden md:flex absolute top-3 left-3 z-20 pointer-events-none items-center gap-2 px-3 py-1.5 rounded-xl bg-[#090F1E]/90 backdrop-blur-md border border-slate-700/90 text-xs text-slate-200 shadow-lg">
+        <Compass className="w-3.5 h-3.5 text-amber-400" />
+        <span>
+          {state.cityName} · <span className="font-num text-amber-300">({state.cityCoords.x} | {state.cityCoords.y})</span>
+        </span>
+      </div>
+
       {/* Hover Tooltip */}
       {hoveredInfo && (
-        <div className="hidden sm:block absolute top-3 right-3 z-30 pointer-events-none px-3.5 py-2 rounded-xl bg-[#090F1E]/95 backdrop-blur-md border border-amber-500/50 shadow-lg">
+        <div className="hidden sm:block absolute top-3 right-3 z-30 pointer-events-none px-3.5 py-2 rounded-xl bg-[#090F1E]/95 backdrop-blur-md border border-amber-500/50 shadow-lg max-w-xs">
           <div className="text-sm font-bold text-amber-300">{hoveredInfo.title}</div>
           <div className="text-xs text-slate-300">{hoveredInfo.subtitle}</div>
         </div>
       )}
 
-      {/* Camera Control Bar */}
+      {/* Unified Compact Single-Row Camera & Atmosphere Dock (Bottom-Left) */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#090F1E]/92 backdrop-blur-md border border-slate-700/90 shadow-lg"
+        onDoubleClick={(e) => e.stopPropagation()}
+        className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#090F1E]/92 backdrop-blur-md border border-slate-700/90 shadow-xl max-w-[calc(100vw-6rem)] overflow-x-auto no-scrollbar"
       >
         <button
           type="button"
           title="تكبير"
           aria-label="تكبير"
-          onClick={() => setZoom((z) => Math.min(1.65, Number((z + 0.12).toFixed(2))))}
-          className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300"
+          onClick={() => stepZoomAnchored(0.14)}
+          className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300 shrink-0"
         >
           <ZoomIn className="w-4 h-4" />
         </button>
@@ -352,66 +608,108 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           type="button"
           title="تصغير"
           aria-label="تصغير"
-          onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.12).toFixed(2))))}
-          className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300"
+          onClick={() => stepZoomAnchored(-0.14)}
+          className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300 shrink-0"
         >
           <ZoomOut className="w-4 h-4" />
         </button>
+
+        <div className="h-4 w-px bg-slate-700/80 shrink-0" />
+
         <button
           type="button"
-          title="توسيط المدينة"
-          onClick={() => {
-            setPan({ x: 0, y: 0 });
-            setZoom(
-              typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 500)
-                ? 0.54
-                : 0.84
-            );
-          }}
-          className="min-h-[40px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-slate-800 text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap"
+          title="نظرة شاملة على المدينة"
+          onClick={() => flyToUV(0.5, 0.5, getDefaultZoom())}
+          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-800 text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap shrink-0"
         >
-          <Maximize2 className="w-4 h-4 shrink-0" />
-          <span className="hidden sm:inline">توسيط</span>
+          <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden sm:inline">المدينة</span>
+        </button>
+        <button
+          type="button"
+          title="الانتقال إلى مبنى القيادة الرئيسي"
+          onClick={() => {
+            flyToUV(0.515, 0.451, 1.18);
+            onSelectPlot('p-hq');
+          }}
+          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-800 text-xs font-semibold text-amber-200 hover:text-amber-300 whitespace-nowrap shrink-0"
+        >
+          <Building2 className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+          <span className="hidden md:inline">القيادة</span>
         </button>
         <button
           type="button"
           title="الانتقال إلى الساحل والرصيف التجاري ومنطقة النفط"
           onClick={() => {
-            setPan({ x: -290, y: 165 });
-            setZoom(
-              typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 500)
-                ? 0.72
-                : 1.06
-            );
+            const isCompact =
+              typeof window !== 'undefined' &&
+              (window.innerWidth < 640 || window.innerHeight < 500);
+            flyToUV(0.79, 0.2, isCompact ? 0.78 : 1.08);
             onSelectPlot('p-seaport');
           }}
-          className="min-h-[40px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-xs font-semibold text-sky-200 whitespace-nowrap"
+          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-xs font-semibold text-sky-200 whitespace-nowrap shrink-0"
         >
-          <Anchor className="w-4 h-4 text-sky-300 shrink-0" />
-          <span className="hidden xs:inline sm:inline">الساحل</span>
-          <span className="hidden md:inline">والنفط</span>
+          <Anchor className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+          <span className="hidden sm:inline">الساحل</span>
         </button>
-      </div>
 
-      {/* Coordinates Badge (desktop only so mobile advisor pill stays unobstructed) */}
-      <div className="hidden md:flex absolute bottom-3 right-3 z-20 pointer-events-none items-center gap-2 px-3 py-1.5 rounded-xl bg-[#090F1E]/92 backdrop-blur-md border border-slate-700 text-xs text-slate-200">
-        <Compass className="w-3.5 h-3.5 text-amber-400" />
-        <span>
-          {state.cityName} · <span className="font-num">({state.cityCoords.x} | {state.cityCoords.y})</span>
-        </span>
+        <div className="h-4 w-px bg-slate-700/80 shrink-0" />
+
+        {/* Compact Cycle Toggle on Mobile, Full Segmented Control on lg+ */}
+        <button
+          type="button"
+          onClick={cycleAtmosphere}
+          title={`تبديل الإضاءة (الحالي: ${activeAtmoMeta.label})`}
+          className="lg:hidden min-h-[34px] flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/45 text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0"
+        >
+          <activeAtmoMeta.Icon className="w-3.5 h-3.5 shrink-0" />
+          <span>{activeAtmoMeta.label}</span>
+        </button>
+
+        <div
+          role="group"
+          aria-label="إضاءة المدينة"
+          className="hidden lg:flex items-center gap-0.5 shrink-0"
+        >
+          {(
+            [
+              { id: 'auto', label: 'تلقائي', Icon: Sparkles },
+              { id: 'day', label: 'نهار', Icon: Sun },
+              { id: 'dusk', label: 'غسق', Icon: Sunrise },
+              { id: 'night', label: 'ليل', Icon: Moon },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = atmosphereMode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setAtmosphereMode(id)}
+                className={`min-h-[34px] flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/50'
+                    : 'text-slate-300 hover:bg-slate-800 border border-transparent'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Explicit LTR 1920x1080 Stage so every UV coordinate anchors strictly from physical top-left */}
       <div
+        ref={stageRef}
         dir="ltr"
-        className="absolute left-1/2 top-1/2"
+        className="absolute left-1/2 top-1/2 will-change-transform"
         style={{
           width: `${STAGE_W}px`,
           height: `${STAGE_H}px`,
           marginLeft: `${-STAGE_W / 2}px`,
           marginTop: `${-STAGE_H / 2}px`,
           transformOrigin: 'center center',
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
         }}
       >
         {/* 1. Photorealistic 2.5D Isometric City Terrain & Asphalt Street Map */}
@@ -423,7 +721,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           className="pointer-events-none block w-full h-full object-fill"
         />
 
-        {/* 1b. Dynamic Animated Coastal & River Water + Expanded Commercial Pier + Offshore Zone + Interactive Animated Ships */}
+        {/* 1b. Dynamic Animated Coastal & River Water + Commercial Pier + Offshore Zone + Ships */}
         <CoastalWaterLayer
           maritime={state.maritime}
           seaportBuilt={seaportBuilt}
@@ -437,7 +735,31 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           canClick={() => !dragRef.current.moved}
         />
 
-        {/* Live Sea Fleet & Exploration Telemetry Marker over the ocean */}
+        {/* 1c. Living Strategic World: Urban Perimeter Borders, Crosswalks, Day/Dusk/Night Lighting, Right-Lane Vehicles & Sidewalk Pedestrians */}
+        <CityLivingWorldLayer
+          buildings={state.buildings}
+          blockUVs={CITY_BLOCK_UV}
+          atmosphereMode={atmosphereMode}
+          hoveredAgentId={hoveredLivingEntity?.id ?? null}
+          hitTestRef={livingHitTestRef}
+          onAtmospherePhaseChange={setLivePhase}
+        />
+
+        {/* Seamless 4-Edge Atmospheric Feather Vignette eliminating any sharp rectangular stage cutoffs */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            boxShadow:
+              livePhase === 'night'
+                ? 'inset 0 0 85px 38px rgba(8, 18, 30, 0.88)'
+                : livePhase === 'dusk'
+                  ? 'inset 0 0 80px 34px rgba(18, 33, 24, 0.72)'
+                  : 'inset 0 0 75px 32px rgba(27, 54, 24, 0.65)',
+          }}
+        />
+
+        {/* Live Sea Fleet Marker over the ocean */}
         <div
           dir="rtl"
           onClick={(e) => {
@@ -478,7 +800,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           </span>
         </div>
 
-        {/* 2. Depth-Sorted Realistic 2.5D Building Sprites Anchored Dead-Center on Each Block */}
+        {/* 2. Depth-Sorted 2.5D Isometric Architectural Foundation Plinths + Stylized Buildings */}
         {sortedPlots.map(({ plot, uv }) => {
           const building = buildingByPlot.get(plot.id);
           const isSelected = selectedPlotId === plot.id;
@@ -502,13 +824,17 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           const isPendingHighlight = Boolean(
             pendingBuildType && !plot.fixedType && isEmpty
           );
+          const isHq = building?.type === 'hq';
 
+          // Proportioned cleanly to sit solidly INSIDE the 2.5D isometric foundation plinth
           const spriteSize =
             building?.type === 'seaport' || building?.type === 'offshore_rig'
               ? 176
-              : building?.type === 'hq' || building?.type === 'hospital'
-                ? 168
-                : 154;
+              : isHq
+                ? 166
+                : building?.type === 'hospital' || building?.type === 'research_center'
+                  ? 156
+                  : 148;
 
           return (
             <div
@@ -525,13 +851,109 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
               style={{
                 left: `${uv.u * 100}%`,
                 top: `${uv.v * 100}%`,
-                width: plot.isCoastal ? '138px' : '150px',
-                height: plot.isCoastal ? '74px' : '82px',
+                width: plot.isCoastal ? '138px' : '152px',
+                height: plot.isCoastal ? '74px' : '84px',
                 transform: 'translate(-50%, -50%)',
               }}
             >
-              {/* Subtle Isometric Block Highlight on hover, selection, or build placement */}
-              {(isSelected || isHovered || isPendingHighlight) && (
+              {/* True 2.5D Isometric Architectural Foundation Plinth (for land blocks) */}
+              {!plot.isCoastal && (
+                <svg
+                  width="162"
+                  height="94"
+                  viewBox="-81 -46 162 94"
+                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-visible"
+                >
+                  {isEmpty ? (
+                    /* Recessed Surveyed Engineering Pad on Empty Plot */
+                    <g>
+                      <polygon
+                        points="0,-36 70,0 0,36 -70,0"
+                        fill={
+                          isPendingHighlight
+                            ? 'rgba(14, 116, 144, 0.34)'
+                            : isSelected
+                              ? 'rgba(180, 83, 9, 0.28)'
+                              : 'rgba(15, 23, 42, 0.38)'
+                        }
+                        stroke={
+                          isPendingHighlight
+                            ? '#38BDF8'
+                            : isSelected
+                              ? '#F59E0B'
+                              : isHovered
+                                ? '#FDE68A'
+                                : 'rgba(148, 163, 184, 0.45)'
+                        }
+                        strokeWidth={isPendingHighlight || isSelected ? '2' : '1.3'}
+                        strokeDasharray={isPendingHighlight ? 'none' : '6 4'}
+                      />
+                      <polygon
+                        points="0,-29 56,0 0,29 -56,0"
+                        fill="none"
+                        stroke="rgba(226, 232, 240, 0.16)"
+                        strokeWidth="1"
+                      />
+                    </g>
+                  ) : (
+                    /* 2.5D Extruded Stepped Concrete & Slate Foundation Plinth under Built Structure */
+                    <g>
+                      {/* Soft ambient occlusion ground drop */}
+                      <ellipse cx="0" cy="7" rx="72" ry="37" fill="rgba(2, 6, 23, 0.46)" />
+                      {/* Left concrete bevel wall */}
+                      <polygon points="-72,0 0,37 0,44 -72,7" fill="#1E293B" />
+                      {/* Right concrete bevel wall */}
+                      <polygon points="0,37 72,0 72,7 0,44" fill="#0F172A" />
+                      {/* Top stone courtyard surface */}
+                      <polygon
+                        points="0,-37 72,0 0,37 -72,0"
+                        fill={isHq ? '#475569' : '#334155'}
+                        stroke={
+                          isSelected
+                            ? '#F59E0B'
+                            : isHovered
+                              ? '#FDE68A'
+                              : isHq
+                                ? '#D97706'
+                                : '#64748B'
+                        }
+                        strokeWidth={isSelected || isHovered ? '2.2' : '1.4'}
+                      />
+                      {/* Inner bevel trim */}
+                      <polygon
+                        points="0,-31 60,0 0,31 -60,0"
+                        fill="rgba(15, 23, 42, 0.35)"
+                        stroke={isHq ? 'rgba(251, 191, 36, 0.48)' : 'rgba(203, 213, 225, 0.25)'}
+                        strokeWidth="1"
+                      />
+                      {/* Four architectural corner plaza bollards (glow warmly in Dusk/Night) */}
+                      {[
+                        [0, -33],
+                        [65, 0],
+                        [0, 33],
+                        [-65, 0],
+                      ].map(([bx, by], idx) => (
+                        <circle
+                          key={idx}
+                          cx={bx}
+                          cy={by}
+                          r={isHq ? '2.4' : '1.9'}
+                          fill={
+                            livePhase === 'day'
+                              ? '#CBD5E1'
+                              : isHq
+                                ? '#FBBF24'
+                                : '#FDE68A'
+                          }
+                        />
+                      ))}
+                    </g>
+                  )}
+                </svg>
+              )}
+
+              {/* Coastal Plot Highlight */}
+              {plot.isCoastal && (isSelected || isHovered || isPendingHighlight) && (
                 <svg
                   width="160"
                   height="88"
@@ -576,26 +998,26 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
                       <span className="text-[11px] font-bold">منطقة استكشاف النفط والغاز</span>
                     </div>
                   ) : plot.suggestedType === 'hospital' ? (
-                    <div className="px-2.5 py-1 rounded-md bg-[#090F1E]/92 border border-sky-400/75 text-sky-200 flex items-center gap-1.5 shadow-lg whitespace-nowrap">
-                      <HeartPulse className="w-3.5 h-3.5 text-rose-400" />
-                      <span className="text-[11px] font-bold">موقع المستشفى</span>
+                    <div className="px-2 py-1 rounded-md bg-[#090F1E]/92 border border-sky-400/75 text-sky-200 flex items-center gap-1 shadow-lg whitespace-nowrap">
+                      <HeartPulse className="w-3 h-3 text-rose-400" />
+                      <span className="text-[10px] font-bold">موقع المستشفى</span>
                     </div>
                   ) : plot.suggestedType === 'alliance_center' ? (
-                    <div className="px-2.5 py-1 rounded-md bg-[#090F1E]/92 border border-amber-400/80 text-amber-200 flex items-center gap-1.5 shadow-lg whitespace-nowrap">
-                      <Landmark className="w-3.5 h-3.5 text-amber-400" />
-                      <span className="text-[11px] font-bold">موقع مركز التحالف</span>
+                    <div className="px-2 py-1 rounded-md bg-[#090F1E]/92 border border-amber-400/80 text-amber-200 flex items-center gap-1 shadow-lg whitespace-nowrap">
+                      <Landmark className="w-3 h-3 text-amber-400" />
+                      <span className="text-[10px] font-bold">مركز التحالف</span>
                     </div>
                   ) : plot.fixedType === 'fortifications' ? (
-                    <div className="px-2.5 py-1 rounded-md bg-[#090F1E]/92 border border-blue-400/75 text-blue-200 flex items-center gap-1.5 shadow-lg whitespace-nowrap">
-                      <Shield className="w-3.5 h-3.5 text-blue-400" />
-                      <span className="text-[11px] font-bold">بوابة التحصينات</span>
+                    <div className="px-2 py-1 rounded-md bg-[#090F1E]/92 border border-blue-400/75 text-blue-200 flex items-center gap-1 shadow-lg whitespace-nowrap">
+                      <Shield className="w-3 h-3 text-blue-400" />
+                      <span className="text-[10px] font-bold">بوابة التحصينات</span>
                     </div>
                   ) : (
                     <div
-                      className={`w-7 h-7 rounded-full flex items-center justify-center border text-sm font-bold shadow-md transition-transform ${
+                      className={`w-7 h-7 rounded-md flex items-center justify-center border text-sm font-bold shadow-md transition-transform ${
                         isPendingHighlight
                           ? 'bg-sky-950/95 border-sky-400 text-sky-200 scale-110'
-                          : 'bg-[#090F1E]/82 border-amber-400/75 text-amber-300'
+                          : 'bg-[#090F1E]/88 border-amber-400/70 text-amber-300'
                       }`}
                     >
                       +
@@ -604,7 +1026,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
                 </div>
               )}
 
-              {/* Initial Construction Site Crane */}
+              {/* Animated Initial Construction Site Crane */}
               {building && building.status === 'CONSTRUCTING' && (
                 <svg
                   width="120"
@@ -616,45 +1038,52 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
                   <polygon points="-48,0 0,24 0,30 -48,6" fill="#475569" />
                   <polygon points="0,24 48,0 48,6 0,30" fill="#334155" />
                   <line x1="16" y1="2" x2="16" y2="-56" stroke="#F59E0B" strokeWidth="3.5" />
-                  <line x1="-28" y1="-48" x2="32" y2="-56" stroke="#FBBF24" strokeWidth="3" />
-                  <line x1="-20" y1="-49" x2="-20" y2="-22" stroke="#E2E8F0" strokeWidth="1.4" />
-                  <rect x="-25" y="-22" width="10" height="7" fill="#1D4ED8" rx="1" />
+                  <g className="city-crane-sway">
+                    <line x1="-28" y1="-48" x2="32" y2="-56" stroke="#FBBF24" strokeWidth="3" />
+                    <line x1="-20" y1="-49" x2="-20" y2="-22" stroke="#E2E8F0" strokeWidth="1.4" />
+                    <rect x="-25" y="-22" width="10" height="7" fill="#1D4ED8" rx="1" />
+                  </g>
                 </svg>
               )}
 
-              {/* Realistic 2.5D Transparent-Cutout Sprite Centered Inside Its Grass Block */}
+              {/* Stylized 3D Semi-Realistic Building Grounded onto its Isometric Plinth */}
               {building &&
                 building.status !== 'EMPTY' &&
                 building.status !== 'CONSTRUCTING' && (
                   <>
-                    {/* Ground Contact Ambient Shadow */}
-                    <div
-                      className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-950/42 blur-[6px]"
-                      style={{
-                        width: `${Math.round(spriteSize * 0.72)}px`,
-                        height: '44px',
-                        marginTop: '6px',
-                      }}
-                    />
-
                     {spriteUrl ? (
                       <img
                         src={spriteUrl}
                         alt={BUILDINGS_META[building.type].name}
                         draggable={false}
                         referrerPolicy="no-referrer"
-                        className="pointer-events-none max-w-none absolute left-1/2"
+                        className="pointer-events-none max-w-none absolute left-1/2 transition-[filter] duration-700"
                         style={{
                           width: `${spriteSize}px`,
                           height: `${spriteSize}px`,
-                          bottom: '8px',
+                          bottom: plot.isCoastal ? '6px' : '11px',
                           transform: 'translateX(-50%)',
                           objectFit: 'contain',
                           objectPosition: 'bottom center',
+                          filter: spriteLightingFilter,
                         }}
                       />
                     ) : (
                       <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-lg bg-blue-700/80 border border-amber-400" />
+                    )}
+
+                    {/* Active HQ Tactical Radar Sweep & Helipad Beacon */}
+                    {isHq && (
+                      <div className="pointer-events-none absolute left-1/2 -top-[88px] -translate-x-1/2 w-10 h-10 flex items-center justify-center">
+                        <div className="w-7 h-7 rounded-full border border-sky-300/35 city-radar-sweep relative">
+                          <span className="absolute left-1/2 top-0 w-1 h-1 -translate-x-1/2 rounded-full bg-amber-300 shadow-[0_0_8px_#FBBF24]" />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Active Research Dome Energy Pulse */}
+                    {building.type === 'research_center' && (
+                      <div className="pointer-events-none absolute left-1/2 -top-[54px] -translate-x-1/2 w-12 h-6 rounded-full bg-sky-300/20 blur-[5px] coastal-beacon-pulse" />
                     )}
 
                     {/* Active Upgrade Crane Overlay */}
@@ -666,14 +1095,16 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
                         className="pointer-events-none overflow-visible absolute left-1/2 top-0 translate-x-2"
                       >
                         <line x1="0" y1="0" x2="0" y2="-66" stroke="#F59E0B" strokeWidth="3" />
-                        <line x1="-32" y1="-58" x2="18" y2="-65" stroke="#FBBF24" strokeWidth="2.6" />
-                        <line x1="-22" y1="-60" x2="-22" y2="-35" stroke="#E2E8F0" strokeWidth="1.2" />
+                        <g style={{ transformOrigin: '0px -60px' }} className="city-crane-sway">
+                          <line x1="-32" y1="-58" x2="18" y2="-65" stroke="#FBBF24" strokeWidth="2.6" />
+                          <line x1="-22" y1="-60" x2="-22" y2="-35" stroke="#E2E8F0" strokeWidth="1.2" />
+                        </g>
                       </svg>
                     )}
                   </>
                 )}
 
-              {/* Warehouse Unprotected Excess Indicator (Production Never Stops) */}
+              {/* Warehouse Unprotected Excess Indicator */}
               {hasExposedExcess &&
                 building?.status === 'COMPLETED' &&
                 (building.type === 'farm' ||
@@ -705,18 +1136,18 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
                 </div>
               )}
 
-              {/* Crisp Building Level Badge */}
+              {/* Architectural Level Plaque anchored neatly to front corner of plinth */}
               {building && building.level > 0 && (
                 <div
                   dir="rtl"
-                  className={`pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[-10px] px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap shadow-md border ${
+                  className={`pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[-11px] px-2 py-0.5 rounded-sm text-[10px] font-bold whitespace-nowrap shadow-md border flex items-center gap-1 ${
                     isSelected
-                      ? 'bg-amber-700 border-amber-200 text-white'
-                      : 'bg-[#090F1E]/92 border-blue-500/80 text-slate-100'
+                      ? 'bg-amber-700/95 border-amber-200 text-white'
+                      : 'bg-[#090F1E]/92 border-amber-500/45 text-slate-100'
                   }`}
                 >
-                  {BUILDINGS_META[building.type].name.split(' ')[0]}{' '}
-                  <span className="font-num">{building.level}</span>
+                  <span>{BUILDINGS_META[building.type].name.split(' ')[0]}</span>
+                  <span className="font-num text-amber-300">{building.level}</span>
                 </div>
               )}
             </div>

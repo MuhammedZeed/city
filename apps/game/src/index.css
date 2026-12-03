@@ -183,6 +183,33 @@
   animation: advisorFloatBob 3.2s ease-in-out infinite;
 }
 
+@keyframes cityCraneSway {
+  0%, 100% {
+    transform: rotate(-3deg);
+  }
+  50% {
+    transform: rotate(3.5deg);
+  }
+}
+
+@keyframes cityRadarSweep {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.city-crane-sway {
+  transform-origin: 16px -56px;
+  animation: cityCraneSway 4.8s ease-in-out infinite;
+}
+
+.city-radar-sweep {
+  animation: cityRadarSweep 6s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
