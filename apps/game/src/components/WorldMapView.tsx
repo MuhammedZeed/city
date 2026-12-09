@@ -7,14 +7,25 @@ import {
   Compass,
   Maximize2,
   MapPin,
+  PackageOpen,
   Shield,
   Sparkles,
   Swords,
+  Users,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { TERRAIN_LABELS, UNITS_META } from '@enginora/shared';
 import {
+  BuildingType,
+  GameState,
+  TERRAIN_LABELS,
+  UNITS_META,
+  WORLD_MAX_X,
+  WORLD_MAX_Y,
+  WORLD_MIN_X,
+  WORLD_MIN_Y,
+  WorldTile,
+  createWildernessTileAt,
   formatDuration,
   formatNumber,
   getMainBuildingLevel,
@@ -23,7 +34,6 @@ import {
   resolveApiBaseUrl,
   resolveGameGraphicUrl,
 } from '@enginora/shared';
-import { BuildingType, GameState, WorldTile } from '@enginora/shared';
 import { useTransparentBuildingSprites } from '../utils/spriteProcessor';
 
 interface WorldMapViewProps {
@@ -40,12 +50,15 @@ const WORLD_TERRAIN_BG = '/src/assets/images/world_map_iso_terrain_1795466063027
 
 const CENTER_X = 412;
 const CENTER_Y = 288;
-const SECTOR_W = 148;
-const SECTOR_H = 92;
+const SECTOR_W = 118;
+const SECTOR_H = 74;
+
+const VIEWBOX_W = 1040;
+const VIEWBOX_H = 580;
 
 function sectorToPos(x: number, y: number): { x: number; y: number } {
-  const staggerX = ((y - CENTER_Y) % 2 === 0 ? 0 : 14) + (((x * 13 + y * 7) % 5) - 2) * 4;
-  const staggerY = (((x * 11 + y * 17) % 5) - 2) * 3;
+  const staggerX = ((y - CENTER_Y) % 2 === 0 ? 0 : 12) + (((x * 13 + y * 7) % 5) - 2) * 3;
+  const staggerY = (((x * 11 + y * 17) % 5) - 2) * 2;
   return {
     x: (x - CENTER_X) * SECTOR_W + staggerX,
     y: (y - CENTER_Y) * SECTOR_H + staggerY,
@@ -80,9 +93,17 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     state.adminConfig,
     resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
   );
+
+  const initialTile =
+    state.worldMap.find((t) => t.kind === 'strategic_site') ??
+    state.worldMap.find((t) => t.kind === 'npc_city') ??
+    state.worldMap[0];
+
   const [selectedTileId, setSelectedTileId] = useState<string>(
-    state.worldMap.find((t) => t.kind === 'npc_city')?.id ?? state.worldMap[0].id
+    initialTile?.id ?? `tile-${state.cityCoords.x}-${state.cityCoords.y}`
   );
+  const [selectedWildernessFallback, setSelectedWildernessFallback] =
+    useState<WorldTile | null>(null);
   const [hoveredTileId, setHoveredTileId] = useState<string | null>(null);
   const [scoutCount, setScoutCount] = useState(1);
   const [attackCounts, setAttackCounts] = useState({
@@ -90,9 +111,22 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     tank: 0,
     aircraft: 0,
   });
+  const [jumpX, setJumpX] = useState<string>(String(state.cityCoords.x));
+  const [jumpY, setJumpY] = useState<string>(String(state.cityCoords.y));
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [zoom, setZoom] = useState(1.0);
+
+  const playerOrigin = useMemo(
+    () => sectorToPos(state.cityCoords.x, state.cityCoords.y),
+    [state.cityCoords.x, state.cityCoords.y]
+  );
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const cameraGroupRef = useRef<SVGGElement | null>(null);
+  const initialCam = { x: -playerOrigin.x, y: -playerOrigin.y, zoom: 1.0 };
+  const targetCamRef = useRef({ ...initialCam });
+  const currentCamRef = useRef({ ...initialCam });
+  const lastCullCamRef = useRef({ ...initialCam });
+  const [cullCam, setCullCam] = useState({ ...initialCam });
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
@@ -112,12 +146,162 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     moved: false,
   });
 
+  React.useEffect(() => {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let rafId = 0;
+    let prevMs = performance.now();
+
+    const applyTransform = (cam: { x: number; y: number; zoom: number }) => {
+      const g = cameraGroupRef.current;
+      if (!g) return;
+      g.setAttribute(
+        'transform',
+        `translate(${cam.x.toFixed(2)}, ${cam.y.toFixed(2)}) scale(${cam.zoom.toFixed(4)})`
+      );
+      const last = lastCullCamRef.current;
+      if (
+        Math.hypot(cam.x - last.x, cam.y - last.y) > 75 ||
+        Math.abs(cam.zoom - last.zoom) > 0.06
+      ) {
+        lastCullCamRef.current = { x: cam.x, y: cam.y, zoom: cam.zoom };
+        setCullCam({ x: cam.x, y: cam.y, zoom: cam.zoom });
+      }
+    };
+    applyTransform(currentCamRef.current);
+
+    const tick = (nowMs: number) => {
+      const dt = Math.min(0.05, Math.max(0.004, (nowMs - prevMs) / 1000));
+      prevMs = nowMs;
+      const t = targetCamRef.current;
+      const c = currentCamRef.current;
+
+      if (reducedMotion) {
+        c.x = t.x;
+        c.y = t.y;
+        c.zoom = t.zoom;
+        applyTransform(c);
+      } else {
+        const stiffness = dragRef.current.active ? 26 : 11.5;
+        const alpha = 1 - Math.exp(-stiffness * dt);
+        const dx = t.x - c.x;
+        const dy = t.y - c.y;
+        const dz = t.zoom - c.zoom;
+        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 || Math.abs(dz) > 0.0002) {
+          c.x += dx * alpha;
+          c.y += dy * alpha;
+          c.zoom += dz * alpha;
+          applyTransform(c);
+        } else if (c.x !== t.x || c.y !== t.y || c.zoom !== t.zoom) {
+          c.x = t.x;
+          c.y = t.y;
+          c.zoom = t.zoom;
+          applyTransform(c);
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
   const playerHq = getMainBuildingLevel(state);
   const reconRevealPct = getReconRevealPct(state);
   const playerHasShield = isShieldActive(state, now);
 
-  const selectedTile =
-    state.worldMap.find((t) => t.id === selectedTileId) ?? state.worldMap[0];
+  const selectedTile: WorldTile = useMemo(() => {
+    const found = state.worldMap.find((t) => t.id === selectedTileId);
+    if (found) return found;
+    if (selectedWildernessFallback && selectedWildernessFallback.id === selectedTileId) {
+      return selectedWildernessFallback;
+    }
+    const match = selectedTileId.match(/^tile-(\d+)-(\d+)$/);
+    if (match) {
+      const x = Number(match[1]);
+      const y = Number(match[2]);
+      if (x >= WORLD_MIN_X && x <= WORLD_MAX_X && y >= WORLD_MIN_Y && y <= WORLD_MAX_Y) {
+        return createWildernessTileAt(x, y);
+      }
+    }
+    return state.worldMap[0] ?? createWildernessTileAt(state.cityCoords.x, state.cityCoords.y);
+  }, [state.worldMap, state.cityCoords.x, state.cityCoords.y, selectedTileId, selectedWildernessFallback]);
+
+  const realCitiesCount = useMemo(
+    () =>
+      state.worldMap.filter(
+        (t) => t.kind === 'player_city' || (t.kind === 'npc_city' && t.isRealPlayer)
+      ).length,
+    [state.worldMap]
+  );
+
+  const resourceSitesCount = useMemo(
+    () => state.worldMap.filter((t) => t.kind === 'strategic_site').length,
+    [state.worldMap]
+  );
+
+  const occupiedCoordSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of state.worldMap) {
+      if (t.kind !== 'wilderness') {
+        set.add(`${t.x},${t.y}`);
+      }
+    }
+    return set;
+  }, [state.worldMap]);
+
+  const visibleBounds = useMemo(() => {
+    const padX = 240;
+    const padY = 200;
+    const minWorldX = (-VIEWBOX_W * 0.65 - cullCam.x) / cullCam.zoom - padX;
+    const maxWorldX = (VIEWBOX_W * 0.65 - cullCam.x) / cullCam.zoom + padX;
+    const minWorldY = (-VIEWBOX_H * 0.72 - cullCam.y) / cullCam.zoom - padY;
+    const maxWorldY = (VIEWBOX_H * 0.72 - cullCam.y) / cullCam.zoom + padY;
+    return { minWorldX, maxWorldX, minWorldY, maxWorldY };
+  }, [cullCam]);
+
+  const visibleProjectedEntities = useMemo(() => {
+    const { minWorldX, maxWorldX, minWorldY, maxWorldY } = visibleBounds;
+    return state.worldMap
+      .filter((t) => t.kind !== 'wilderness')
+      .map((tile) => ({
+        tile,
+        pos: sectorToPos(tile.x, tile.y),
+      }))
+      .filter(
+        ({ tile, pos }) =>
+          tile.id === selectedTileId ||
+          (pos.x >= minWorldX &&
+            pos.x <= maxWorldX &&
+            pos.y >= minWorldY &&
+            pos.y <= maxWorldY)
+      )
+      .sort((a, b) => a.pos.y - b.pos.y);
+  }, [state.worldMap, visibleBounds, selectedTileId]);
+
+  const visibleWildernessSectors = useMemo(() => {
+    if (cullCam.zoom < 0.52) return [];
+    const { minWorldX, maxWorldX, minWorldY, maxWorldY } = visibleBounds;
+    const gx0 = Math.max(WORLD_MIN_X, Math.floor(minWorldX / SECTOR_W + CENTER_X) - 1);
+    const gx1 = Math.min(WORLD_MAX_X, Math.ceil(maxWorldX / SECTOR_W + CENTER_X) + 1);
+    const gy0 = Math.max(WORLD_MIN_Y, Math.floor(minWorldY / SECTOR_H + CENTER_Y) - 1);
+    const gy1 = Math.min(WORLD_MAX_Y, Math.ceil(maxWorldY / SECTOR_H + CENTER_Y) + 1);
+
+    const sectors: Array<{ x: number; y: number; id: string; pos: { x: number; y: number } }> = [];
+    for (let y = gy0; y <= gy1; y++) {
+      for (let x = gx0; x <= gx1; x++) {
+        if (occupiedCoordSet.has(`${x},${y}`)) continue;
+        sectors.push({
+          x,
+          y,
+          id: `tile-${x}-${y}`,
+          pos: sectorToPos(x, y),
+        });
+      }
+    }
+    return sectors;
+  }, [cullCam.zoom, visibleBounds, occupiedCoordSet]);
 
   const dist = Math.hypot(
     selectedTile.x - state.cityCoords.x,
@@ -129,15 +313,41 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     selectedTile.protectedUntil && selectedTile.protectedUntil > now
   );
 
-  // Depth-sorted tiles for clean 2.5D overlap
-  const projectedTiles = useMemo(() => {
-    return state.worldMap
-      .map((tile) => ({
-        tile,
-        pos: sectorToPos(tile.x, tile.y),
-      }))
-      .sort((a, b) => a.pos.y - b.pos.y);
-  }, [state.worldMap]);
+  const clampPan = (x: number, y: number, z: number) => {
+    const maxX = Math.max(2400, 4800 * z);
+    const maxY = Math.max(1400, 2600 * z);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    };
+  };
+
+  const stepZoom = (delta: number) => {
+    const t = targetCamRef.current;
+    const nextZoom = Math.max(0.32, Math.min(1.95, Number((t.zoom + delta).toFixed(3))));
+    const ratio = nextZoom / t.zoom;
+    const clamped = clampPan(t.x * ratio, t.y * ratio, nextZoom);
+    targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
+  };
+
+  const focusCameraOnSector = (x: number, y: number, zoom = 1.0) => {
+    const clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, Math.round(x)));
+    const clampedY = Math.max(WORLD_MIN_Y, Math.min(WORLD_MAX_Y, Math.round(y)));
+    const pos = sectorToPos(clampedX, clampedY);
+    const cam = clampPan(-pos.x * zoom, -pos.y * zoom, zoom);
+    targetCamRef.current = { x: cam.x, y: cam.y, zoom };
+    const existing = state.worldMap.find((t) => t.x === clampedX && t.y === clampedY);
+    if (existing) {
+      setSelectedTileId(existing.id);
+      setSelectedWildernessFallback(null);
+    } else {
+      const wTile = createWildernessTileAt(clampedX, clampedY);
+      setSelectedTileId(wTile.id);
+      setSelectedWildernessFallback(wTile);
+    }
+    setJumpX(String(clampedX));
+    setJumpY(String(clampedY));
+  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -179,15 +389,12 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
 
       if (prev && prev.dist > 8) {
         const ratio = d / prev.dist;
-        setZoom((z) =>
-          Math.max(0.65, Math.min(1.95, Number((z * ratio).toFixed(3))))
-        );
+        const t = targetCamRef.current;
+        const nextZoom = Math.max(0.32, Math.min(1.95, Number((t.zoom * ratio).toFixed(3))));
         const mdx = midX - prev.midX;
         const mdy = midY - prev.midY;
-        setPan((p) => ({
-          x: Math.max(-460, Math.min(460, p.x + mdx)),
-          y: Math.max(-260, Math.min(260, p.y + mdy)),
-        }));
+        const clamped = clampPan(t.x + mdx * 1.4, t.y + mdy * 1.4, nextZoom);
+        targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
       }
       dragRef.current.moved = true;
       pinchRef.current = { dist: d, midX, midY };
@@ -204,10 +411,9 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     const stepDy = e.clientY - dragRef.current.lastY;
     dragRef.current.lastX = e.clientX;
     dragRef.current.lastY = e.clientY;
-    setPan((p) => ({
-      x: Math.max(-460, Math.min(460, p.x + stepDx)),
-      y: Math.max(-260, Math.min(260, p.y + stepDy)),
-    }));
+    const t = targetCamRef.current;
+    const clamped = clampPan(t.x + stepDx * 1.35, t.y + stepDy * 1.35, t.zoom);
+    targetCamRef.current = { ...t, x: clamped.x, y: clamped.y };
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -231,53 +437,119 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.1 : -0.1;
-    setZoom((z) => Math.max(0.65, Math.min(1.95, Number((z + delta).toFixed(2)))));
+    stepZoom(e.deltaY < 0 ? 0.12 : -0.12);
   };
 
-  const playerOrigin = sectorToPos(state.cityCoords.x, state.cityCoords.y);
+  const selectedInf = Math.min(attackCounts.infantry, state.units.infantry ?? 0);
+  const selectedTnk = Math.min(attackCounts.tank, state.units.tank ?? 0);
+  const selectedAir = Math.min(attackCounts.aircraft, state.units.aircraft ?? 0);
+  const totalSelectedTroops = selectedInf + selectedTnk + selectedAir;
+  const armyCarryCapacity =
+    selectedInf * UNITS_META.infantry.carry +
+    selectedTnk * UNITS_META.tank.carry +
+    selectedAir * UNITS_META.aircraft.carry;
+
+  const siteStock = selectedTile.mockLootStock ?? { wheat: 0, wood: 0, iron: 0 };
+  const siteMaxStock = selectedTile.maxLootStock ?? siteStock;
+  const totalSiteLoot = siteStock.wheat + siteStock.wood + siteStock.iron;
 
   return (
     <div className="flex flex-col lg:flex-row h-full overflow-hidden">
-      {/* Isometric 2.5D Realistic Strategy World Map */}
+      {/* Borderless Open-World Isometric 2.5D Strategy Map */}
       <div
+        ref={viewportRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerUp}
         onWheel={handleWheel}
-        className="relative flex-1 min-h-0 bg-[#3E6B2B] overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing"
+        onDoubleClick={() => {
+          const t = targetCamRef.current;
+          if (t.zoom > 1.25) {
+            focusCameraOnSector(state.cityCoords.x, state.cityCoords.y, 1.0);
+          } else {
+            stepZoom(0.32);
+          }
+        }}
+        className="relative flex-1 min-h-0 overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing bg-[#2A4C1F]"
       >
-        {/* Top Right Title Overlay */}
-        <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 pointer-events-none px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#090F1E]/92 backdrop-blur-md border border-amber-500/40 shadow-lg">
-          <div className="text-xs sm:text-sm font-bold text-amber-300">خريطة العالم الاستراتيجية</div>
-          <div className="hidden sm:block text-xs text-slate-300">
-            اسحب للتنقل · اضغط على أي مدينة أو قطاع استراتيجي للاستطلاع
+        {/* Top Right Title & Live Server Stats Overlay */}
+        <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 pointer-events-none px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#090F1E]/88 backdrop-blur-md border border-amber-500/35 shadow-lg space-y-1">
+          <div className="text-xs sm:text-sm font-bold text-amber-300">
+            خريطة العالم المفتوحة
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-200">
+            <span className="inline-flex items-center gap-1 font-num text-emerald-300">
+              <Users className="w-3.5 h-3.5" />
+              <span>المدن الحقيقية: {realCitiesCount} / 150</span>
+            </span>
+            <span className="text-slate-500">·</span>
+            <span className="inline-flex items-center gap-1 font-num text-amber-200">
+              <PackageOpen className="w-3.5 h-3.5" />
+              <span>مباني الموارد: {resourceSitesCount}</span>
+            </span>
           </div>
         </div>
 
-        {/* Selected Sector Quick Coordinate Readout (desktop) */}
-        <div className="hidden lg:flex absolute bottom-3 right-3 z-20 pointer-events-none items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#090F1E]/92 backdrop-blur-md border border-slate-700 text-xs text-slate-200 shadow-lg">
-          <Compass className="w-3.5 h-3.5 text-amber-400" />
+        {/* Selected Sector Readout + Coordinate Quick-Jump (Top-Left on Desktop) */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          className="hidden lg:flex absolute top-3 left-3 z-20 items-center gap-2 px-3 py-1.5 rounded-xl bg-[#090F1E]/90 backdrop-blur-md border border-slate-700/90 text-xs text-slate-200 shadow-lg"
+        >
+          <Compass className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span className="font-num font-bold text-amber-300">
             X: {selectedTile.x} | Y: {selectedTile.y}
           </span>
-          <span className="text-slate-400">
+          <span className="text-slate-400 max-w-[140px] truncate">
             · {selectedTile.kind === 'player_city' ? state.cityName : selectedTile.name}
           </span>
+          <span className="text-slate-600">|</span>
+          <input
+            type="number"
+            aria-label="إحداثي X"
+            min={WORLD_MIN_X}
+            max={WORLD_MAX_X}
+            value={jumpX}
+            onChange={(e) => setJumpX(e.target.value)}
+            className="w-14 px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-center text-slate-100"
+          />
+          <input
+            type="number"
+            aria-label="إحداثي Y"
+            min={WORLD_MIN_Y}
+            max={WORLD_MAX_Y}
+            value={jumpY}
+            onChange={(e) => setJumpY(e.target.value)}
+            className="w-14 px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-center text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              focusCameraOnSector(
+                Number(jumpX) || state.cityCoords.x,
+                Number(jumpY) || state.cityCoords.y,
+                Math.max(0.85, targetCamRef.current.zoom)
+              )
+            }
+            className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-bold transition-colors"
+          >
+            انتقال
+          </button>
         </div>
 
         {/* Camera Zoom & Center Controls */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#090F1E]/92 backdrop-blur-md border border-slate-700/90 shadow-lg"
+          onDoubleClick={(e) => e.stopPropagation()}
+          className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#090F1E]/90 backdrop-blur-md border border-slate-700/90 shadow-lg"
         >
           <button
             type="button"
             title="تكبير"
             aria-label="تكبير"
-            onClick={() => setZoom((z) => Math.min(1.85, Number((z + 0.14).toFixed(2))))}
+            onClick={() => stepZoom(0.16)}
             className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300"
           >
             <ZoomIn className="w-4 h-4" />
@@ -286,19 +558,14 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             type="button"
             title="تصغير"
             aria-label="تصغير"
-            onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.14).toFixed(2))))}
+            onClick={() => stepZoom(-0.16)}
             className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
           <button
             type="button"
-            onClick={() => {
-              setPan({ x: 0, y: 0 });
-              setZoom(1.0);
-              const home = state.worldMap.find((t) => t.kind === 'player_city');
-              if (home) setSelectedTileId(home.id);
-            }}
+            onClick={() => focusCameraOnSector(state.cityCoords.x, state.cityCoords.y, 1.0)}
             className="min-h-[40px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-slate-800 text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap"
           >
             <Maximize2 className="w-4 h-4 shrink-0" />
@@ -308,60 +575,104 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
         </div>
 
         <svg
-          viewBox="-840 -440 1680 920"
-          className="w-full h-full"
+          viewBox={`${-VIEWBOX_W / 2} ${-VIEWBOX_H / 2} ${VIEWBOX_W} ${VIEWBOX_H}`}
+          className="w-full h-full block"
           preserveAspectRatio="xMidYMid slice"
         >
           <defs>
+            <pattern
+              id="seamlessWorldTerrain"
+              patternUnits="userSpaceOnUse"
+              width="2560"
+              height="1440"
+            >
+              <image
+                href={worldTerrainBgSrc}
+                x="0"
+                y="0"
+                width="1280"
+                height="720"
+                preserveAspectRatio="none"
+              />
+              <image
+                href={worldTerrainBgSrc}
+                x="0"
+                y="0"
+                width="1280"
+                height="720"
+                preserveAspectRatio="none"
+                transform="translate(2560, 0) scale(-1, 1)"
+              />
+              <image
+                href={worldTerrainBgSrc}
+                x="0"
+                y="0"
+                width="1280"
+                height="720"
+                preserveAspectRatio="none"
+                transform="translate(0, 1440) scale(1, -1)"
+              />
+              <image
+                href={worldTerrainBgSrc}
+                x="0"
+                y="0"
+                width="1280"
+                height="720"
+                preserveAspectRatio="none"
+                transform="translate(2560, 1440) scale(-1, -1)"
+              />
+            </pattern>
             <radialGradient id="shieldDomeGrad" cx="46%" cy="34%" r="58%">
               <stop offset="0%" stopColor="#E0F2FE" stopOpacity="0.16" />
               <stop offset="65%" stopColor="#38BDF8" stopOpacity="0.34" />
               <stop offset="100%" stopColor="#1D4ED8" stopOpacity="0.68" />
             </radialGradient>
             <radialGradient id="softContactShadow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#09110A" stopOpacity="0.48" />
+              <stop offset="0%" stopColor="#09110A" stopOpacity="0.5" />
               <stop offset="72%" stopColor="#09110A" stopOpacity="0.22" />
               <stop offset="100%" stopColor="#09110A" stopOpacity="0" />
             </radialGradient>
           </defs>
 
-          <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-            {/* 1. Calm Sunlit Flat-Plane Isometric 2.5D Terrain Background */}
-            <image
-              href={worldTerrainBgSrc}
-              x="-1360"
-              y="-765"
-              width="2720"
-              height="1530"
-              preserveAspectRatio="xMidYMid slice"
+          <g ref={cameraGroupRef} transform={`translate(${initialCam.x}, ${initialCam.y}) scale(1)`}>
+            {/* 1. Infinite Borderless Seamless Terrain Surface */}
+            <rect
+              x="-32000"
+              y="-32000"
+              width="64000"
+              height="64000"
+              fill="url(#seamlessWorldTerrain)"
             />
 
-            {/* 2. Interactive Sector Hit Areas (appear cleanly only on hover or selection) */}
-            {projectedTiles.map(({ tile, pos }) => {
-              const isSelected = selectedTileId === tile.id;
-              const isHovered = hoveredTileId === tile.id;
+            {/* 2. Viewport-Culled Interactive Wilderness Sectors */}
+            {visibleWildernessSectors.map((sec) => {
+              const isSelected = selectedTileId === sec.id;
+              const isHovered = hoveredTileId === sec.id;
 
               return (
                 <g
-                  key={`hit-${tile.id}`}
-                  transform={`translate(${pos.x}, ${pos.y})`}
+                  key={sec.id}
+                  transform={`translate(${sec.pos.x}, ${sec.pos.y})`}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (!dragRef.current.moved) {
-                      setSelectedTileId(tile.id);
+                      setSelectedTileId(sec.id);
+                      setSelectedWildernessFallback(createWildernessTileAt(sec.x, sec.y));
+                      setJumpX(String(sec.x));
+                      setJumpY(String(sec.y));
                       if (typeof window !== 'undefined' && window.innerWidth < 1024) {
                         setMobileInspectorOpen(true);
                       }
                     }
                   }}
-                  onMouseEnter={() => setHoveredTileId(tile.id)}
+                  onMouseEnter={() => setHoveredTileId(sec.id)}
                   onMouseLeave={() =>
-                    setHoveredTileId((prev) => (prev === tile.id ? null : prev))
+                    setHoveredTileId((prev) => (prev === sec.id ? null : prev))
                   }
                   className="cursor-pointer"
                 >
                   <polygon
-                    points="0,-42 70,0 0,42 -70,0"
+                    points="0,-36 60,0 0,36 -60,0"
                     fill={
                       isSelected
                         ? 'rgba(245, 158, 11, 0.16)'
@@ -374,15 +685,15 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                         ? '#F59E0B'
                         : isHovered
                           ? 'rgba(253, 230, 138, 0.78)'
-                          : 'transparent'
+                          : 'rgba(186, 230, 253, 0.08)'
                     }
-                    strokeWidth={isSelected ? 2.4 : 1.5}
+                    strokeWidth={isSelected ? 2.2 : isHovered ? 1.4 : 0.75}
                   />
                 </g>
               );
             })}
 
-            {/* 3. Active Recon March Trajectories */}
+            {/* 3. Active March Trajectories */}
             {state.marches.map((march) => {
               const target = sectorToPos(march.targetCoords.x, march.targetCoords.y);
               let progress = 0;
@@ -418,7 +729,13 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                     y1={playerOrigin.y}
                     x2={target.x}
                     y2={target.y}
-                    stroke={march.phase === 'OUTBOUND' ? '#F59E0B' : '#38BDF8'}
+                    stroke={
+                      march.mission === 'player_attack'
+                        ? '#F43F5E'
+                        : march.phase === 'OUTBOUND'
+                          ? '#F59E0B'
+                          : '#38BDF8'
+                    }
                     strokeWidth="2.8"
                     strokeDasharray="8 6"
                     opacity="0.92"
@@ -430,8 +747,8 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                   >
                     <polygon
                       points="12,0 -8,-7 -4,0 -8,7"
-                      fill="#FDE68A"
-                      stroke="#1D4ED8"
+                      fill={march.mission === 'player_attack' ? '#FDA4AF' : '#FDE68A'}
+                      stroke={march.mission === 'player_attack' ? '#9F1239' : '#1D4ED8'}
                       strokeWidth="1.6"
                     />
                   </g>
@@ -466,14 +783,13 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
               );
             })}
 
-            {/* 4. Crisp Cities & Strategic Sites Sitting Squarely on the Terrain */}
-            {projectedTiles.map(({ tile, pos }) => {
-              if (tile.kind === 'wilderness') return null;
-
+            {/* 4. Viewport-Culled Real Player Cities & Lootable Resource Buildings */}
+            {visibleProjectedEntities.map(({ tile, pos }) => {
               const isPlayer = tile.kind === 'player_city';
               const isCity = isPlayer || tile.kind === 'npc_city';
               const isProtected = Boolean(
-                (isPlayer ? state.protectionEndsAt : tile.protectedUntil ?? 0) > now
+                (isPlayer ? Math.max(state.protectionEndsAt ?? 0, state.shieldEndsAt ?? 0) : tile.protectedUntil ?? 0) >
+                  now
               );
               const hqLvl = isPlayer ? playerHq : tile.hqLevel ?? 1;
               const displayCityName = isPlayer ? state.cityName : tile.name;
@@ -487,6 +803,10 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
               const flankRightUrl = isCity ? sprites.barracks : undefined;
               const isSelected = selectedTileId === tile.id;
 
+              const lootTotal = tile.mockLootStock
+                ? tile.mockLootStock.wheat + tile.mockLootStock.wood + tile.mockLootStock.iron
+                : 0;
+
               return (
                 <g
                   key={`ent-${tile.id}`}
@@ -495,6 +815,9 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                     e.stopPropagation();
                     if (!dragRef.current.moved) {
                       setSelectedTileId(tile.id);
+                      setSelectedWildernessFallback(null);
+                      setJumpX(String(tile.x));
+                      setJumpY(String(tile.y));
                       if (typeof window !== 'undefined' && window.innerWidth < 1024) {
                         setMobileInspectorOpen(true);
                       }
@@ -515,36 +838,47 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                     fill="url(#softContactShadow)"
                   />
 
-                  {/* Crisp Isometric City Compound Concrete & Perimeter Wall Base */}
+                  {/* Isometric Base Plinth */}
                   {isCity ? (
                     <g>
+                      <polygon points="0,32 60,0 60,8 0,40" fill="#1E293B" />
+                      <polygon points="0,32 -60,0 -60,8 0,40" fill="#334155" />
                       <polygon
-                        points="0,-29 58,3 0,35 -58,3"
-                        fill="#475569"
-                      />
-                      <polygon
-                        points="0,-32 58,0 0,32 -58,0"
-                        fill="#9CA3AF"
-                        stroke={isPlayer ? '#F59E0B' : isSelected ? '#FDE68A' : '#1E3A8A'}
-                        strokeWidth={isPlayer || isSelected ? 2.4 : 1.6}
-                      />
-                      <polygon
-                        points="0,-26 47,0 0,26 -47,0"
+                        points="0,-32 60,0 0,32 -60,0"
                         fill="#64748B"
-                        opacity="0.45"
+                        stroke={isPlayer ? '#F59E0B' : isSelected ? '#FDE68A' : '#3B82F6'}
+                        strokeWidth={isPlayer || isSelected ? 2.4 : 1.5}
                       />
+                      <polygon
+                        points="0,-25 47,0 0,25 -47,0"
+                        fill="#334155"
+                        stroke="rgba(226, 232, 240, 0.22)"
+                        strokeWidth="1"
+                      />
+                      <circle cx="0" cy="-30" r="2.6" fill={isPlayer ? '#FDE68A' : '#93C5FD'} />
+                      <circle cx="56" cy="0" r="2.6" fill={isPlayer ? '#FDE68A' : '#93C5FD'} />
+                      <circle cx="0" cy="30" r="2.6" fill={isPlayer ? '#FDE68A' : '#93C5FD'} />
+                      <circle cx="-56" cy="0" r="2.6" fill={isPlayer ? '#FDE68A' : '#93C5FD'} />
                     </g>
                   ) : (
-                    /* Strategic Site Concrete Base Pad */
-                    <polygon
-                      points="0,-22 40,0 0,22 -40,0"
-                      fill="#64748B"
-                      stroke={isSelected ? '#FDE68A' : '#F59E0B'}
-                      strokeWidth={isSelected ? 2.2 : 1.3}
-                    />
+                    <g>
+                      <polygon points="0,21 42,0 42,6 0,27" fill="#1E293B" />
+                      <polygon points="0,21 -42,0 -42,6 0,27" fill="#334155" />
+                      <polygon
+                        points="0,-21 42,0 0,21 -42,0"
+                        fill="#475569"
+                        stroke={isSelected ? '#FDE68A' : lootTotal > 0 ? '#10B981' : '#F59E0B'}
+                        strokeWidth={isSelected ? 2.2 : 1.4}
+                      />
+                      <polygon
+                        points="0,-15 30,0 0,15 -30,0"
+                        fill="#334155"
+                        opacity="0.7"
+                      />
+                    </g>
                   )}
 
-                  {/* Left & Right Compound Buildings (for realistic fortified city look) */}
+                  {/* Left & Right Compound Buildings */}
                   {isCity && flankLeftUrl && (
                     <image
                       href={flankLeftUrl}
@@ -585,7 +919,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                     />
                   )}
 
-                  {/* Glowing Translucent Beginner Shield Dome */}
+                  {/* Shield Dome */}
                   {isProtected && (
                     <g pointerEvents="none">
                       <ellipse
@@ -607,7 +941,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                     </g>
                   )}
 
-                  {/* Nameplate & Royal Blue / Gold Level Crest beneath City */}
+                  {/* Nameplate & Crest */}
                   {isCity ? (
                     <g transform="translate(0, 36)" pointerEvents="none">
                       <rect
@@ -634,7 +968,6 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                         {displayOwner ? ` · ${displayOwner}` : ''}
                       </text>
 
-                      {/* Royal Blue & Gold Diamond HQ Crest */}
                       <g transform="translate(59, 0)">
                         <polygon
                           points="0,-13 13,0 0,13 -13,0"
@@ -656,29 +989,28 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                       </g>
                     </g>
                   ) : (
-                    /* Strategic Site Tag */
                     <g transform="translate(0, 26)" pointerEvents="none">
                       <rect
-                        x="-58"
+                        x="-62"
                         y="-9"
-                        width="116"
+                        width="124"
                         height="17"
                         rx="3"
                         fill="#090F1E"
                         fillOpacity="0.92"
-                        stroke="#F59E0B"
+                        stroke={lootTotal > 0 ? '#10B981' : '#F59E0B'}
                         strokeWidth="1"
                       />
                       <text
                         x="0"
                         y="2.5"
                         textAnchor="middle"
-                        fill="#FCD34D"
-                        fontSize="9"
+                        fill={lootTotal > 0 ? '#6EE7B7' : '#FCD34D'}
+                        fontSize="8.5"
                         fontFamily="Cairo, sans-serif"
                         fontWeight="700"
                       >
-                        {tile.name}
+                        {tile.name} · {formatNumber(lootTotal)}
                       </text>
                     </g>
                   )}
@@ -689,7 +1021,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
         </svg>
       </div>
 
-      {/* Sector Inspector Drawer (compact collapsible bar on mobile, full sidebar on lg+) */}
+      {/* Sector Inspector Drawer */}
       <aside className="w-full lg:w-[360px] shrink-0 bg-[#0B1222]/98 backdrop-blur-xl border-t lg:border-t-0 lg:border-r border-slate-800 flex flex-col max-h-[56dvh] lg:max-h-full">
         {/* Mobile Toggle Bar */}
         <button
@@ -707,7 +1039,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             </span>
           </div>
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300 shrink-0">
-            <span>{mobileInspectorOpen ? 'إخفاء التفاصيل' : 'تفاصيل واستطلاع'}</span>
+            <span>{mobileInspectorOpen ? 'إخفاء التفاصيل' : 'تفاصيل وعمليات'}</span>
             {mobileInspectorOpen ? (
               <ChevronDown className="w-4 h-4" />
             ) : (
@@ -721,232 +1053,349 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             mobileInspectorOpen ? 'block' : 'hidden'
           } lg:block p-4 sm:p-5 overflow-y-auto space-y-4`}
         >
-        <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-800">
-          <div>
-            <div className="text-xs text-amber-400 font-semibold flex items-center gap-1.5">
-              <Compass className="w-3.5 h-3.5" />
-              <span>قطاع ({selectedTile.x} | {selectedTile.y})</span>
-            </div>
-            <h3 className="text-lg font-bold text-slate-100 mt-1">
-              {selectedTile.kind === 'player_city' ? state.cityName : selectedTile.name}
-            </h3>
-            <p className="text-xs text-slate-400">
-              التضاريس: {TERRAIN_LABELS[selectedTile.terrain]}
-              {selectedTile.siteCategory ? ` · ${selectedTile.siteCategory}` : ''}
-            </p>
-          </div>
-        </div>
-
-        {(selectedTile.kind === 'npc_city' || selectedTile.kind === 'player_city') && (
-          <div className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-2 text-xs">
-            <div className="flex justify-between">
-              <span className="text-slate-400">الحاكم</span>
-              <span className="font-bold text-slate-100">
-                {selectedTile.kind === 'player_city'
-                  ? state.commanderName
-                  : selectedTile.ownerName}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">مستوى المبنى الرئيسي</span>
-              <span className="font-num font-bold text-sky-300">
-                مستوى {selectedTile.kind === 'player_city' ? playerHq : selectedTile.hqLevel}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">نقاط المدينة</span>
-              <span className="font-num font-bold text-amber-300">
-                {formatNumber(selectedTile.points ?? 0)}
-              </span>
-            </div>
-            <div className="flex justify-between items-center pt-1 border-t border-slate-800">
-              <span className="text-slate-400">حالة الحماية</span>
-              <span
-                className={
-                  (selectedTile.kind === 'player_city'
-                    ? playerHasShield
-                    : isSelectedProtected)
-                    ? 'text-sky-300 font-semibold'
-                    : 'text-amber-300 font-semibold'
-                }
-              >
-                {selectedTile.kind === 'player_city'
-                  ? playerHasShield
-                    ? `محمية`
-                    : 'غير محمية'
-                  : isSelectedProtected
-                    ? `محمية (${formatDuration((selectedTile.protectedUntil! - now) / 1000)})`
-                    : 'غير محمية'}
-              </span>
-            </div>
-          </div>
-        )}
-
-        {selectedTile.kind === 'strategic_site' && (
-          <div className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-2 text-xs text-slate-300">
-            <div className="flex items-center gap-1.5 font-bold text-amber-300">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{selectedTile.siteCategory}</span>
-            </div>
-            <p className="leading-relaxed text-slate-400">
-              أرسل الكشافة لمعرفة تفاصيل الموقع والموارد الموجودة فيه، وتفتح السيطرة الكاملة عليه في المراحل المتقدمة بعد المبنى الرئيسي 10.
-            </p>
-          </div>
-        )}
-
-        {selectedTile.scouted && selectedTile.lastScoutInfo && (
-          <div className="p-3.5 rounded-lg bg-blue-950/35 border border-blue-500/30 space-y-1.5 text-xs">
-            <div className="font-bold text-blue-200">آخر معلومات الاستطلاع</div>
-            <p className="text-slate-300">{selectedTile.lastScoutInfo}</p>
-          </div>
-        )}
-
-        {selectedTile.kind !== 'player_city' && (
-          <div className="p-4 rounded-lg bg-slate-900/90 border border-slate-800 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                <Binoculars className="w-4 h-4 text-amber-400" />
-                <span>إرسال حملة استطلاع</span>
-              </span>
-              <span className="text-slate-400 font-num">
-                المسافة: {dist.toFixed(1)} قطاع
-              </span>
-            </div>
-
-            <div className="space-y-1.5 text-xs text-slate-300">
-              <div className="flex justify-between">
-                <span className="text-slate-400">نسبة الكشف الاستخباراتي</span>
-                <span className="font-num font-bold text-amber-300">{reconRevealPct}%</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">كشافة الاستطلاع المتاحون</span>
-                <span className="font-num font-bold text-sky-300">{state.units.scout}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">زمن الوصول</span>
-                <span className="font-num">{formatDuration(outboundSec)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">زمن العودة (أسرع 20%)</span>
-                <span className="font-num text-emerald-300">{formatDuration(returnSec)}</span>
-              </div>
-            </div>
-
-            {state.units.scout > 0 ? (
-              <div className="space-y-2.5 pt-1">
-                <div className="flex items-center gap-2">
-                  <label htmlFor="scout-count" className="text-xs text-slate-400 shrink-0">
-                    عدد الكشافة:
-                  </label>
-                  <input
-                    id="scout-count"
-                    type="number"
-                    min={1}
-                    max={state.units.scout}
-                    value={scoutCount}
-                    onChange={(e) =>
-                      setScoutCount(
-                        Math.max(1, Math.min(state.units.scout, Number(e.target.value) || 1))
-                      )
-                    }
-                    className="w-full px-3 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-slate-100"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDispatchRecon(selectedTile.id, scoutCount)}
-                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-                >
-                  <MapPin className="w-4 h-4" />
-                  <span>إرسال استطلاع الآن (يحافظ على درع الحماية)</span>
-                </button>
-              </div>
-            ) : (
-              <div className="p-2.5 rounded bg-slate-950 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
-                <Shield className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-800">
+            <div>
+              <div className="text-xs text-amber-400 font-semibold flex items-center gap-1.5">
+                <Compass className="w-3.5 h-3.5" />
                 <span>
-                  لا تملك كشافة استطلاع حاليًا. تُفتح الثكنة العسكرية لتدريب الكشافة عند المبنى الرئيسي مستوى 9.
+                  قطاع ({selectedTile.x} | {selectedTile.y})
                 </span>
               </div>
-            )}
-          </div>
-        )}
-
-        {/* Military Attack Panel on Unprotected NPC Cities */}
-        {selectedTile.kind === 'npc_city' && onDispatchAttack && (
-          <div className="p-4 rounded-lg bg-rose-950/20 border border-rose-500/35 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-rose-200 flex items-center gap-1.5">
-                <Swords className="w-4 h-4 text-rose-400" />
-                <span>شن هجوم عسكري على المدينة</span>
-              </span>
-            </div>
-
-            {isSelectedProtected ? (
-              <p className="text-[11px] text-sky-300">
-                هذه المدينة محمية بدرع حماية حاليًا ولا يمكن مهاجمتها حتى انتهاء الدرع.
+              <h3 className="text-lg font-bold text-slate-100 mt-1">
+                {selectedTile.kind === 'player_city' ? state.cityName : selectedTile.name}
+              </h3>
+              <p className="text-xs text-slate-400">
+                التضاريس: {TERRAIN_LABELS[selectedTile.terrain]}
+                {selectedTile.siteCategory ? ` · ${selectedTile.siteCategory}` : ''}
               </p>
-            ) : (
-              <>
-                {playerHasShield && (
-                  <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-500/50 text-[11px] text-amber-200 flex items-start gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span>
-                      تنبيه هام: إرسال هجوم عسكري من لاعب سيُبطل درع الحماية الخاص بك فورًا دون أي تعويض!
+            </div>
+          </div>
+
+          {(selectedTile.kind === 'npc_city' || selectedTile.kind === 'player_city') && (
+            <div className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">الحاكم</span>
+                <span className="font-bold text-slate-100">
+                  {selectedTile.kind === 'player_city'
+                    ? state.commanderName
+                    : selectedTile.ownerName}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">مستوى المبنى الرئيسي</span>
+                <span className="font-num font-bold text-sky-300">
+                  مستوى {selectedTile.kind === 'player_city' ? playerHq : selectedTile.hqLevel}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">نقاط المدينة</span>
+                <span className="font-num font-bold text-amber-300">
+                  {formatNumber(selectedTile.points ?? 0)}
+                </span>
+              </div>
+              <div className="flex justify-between items-center pt-1 border-t border-slate-800">
+                <span className="text-slate-400">حالة الحماية</span>
+                <span
+                  className={
+                    (selectedTile.kind === 'player_city'
+                      ? playerHasShield
+                      : isSelectedProtected)
+                      ? 'text-sky-300 font-semibold'
+                      : 'text-amber-300 font-semibold'
+                  }
+                >
+                  {selectedTile.kind === 'player_city'
+                    ? playerHasShield
+                      ? 'محمية'
+                      : 'غير محمية'
+                    : isSelectedProtected
+                      ? `محمية (${formatDuration((selectedTile.protectedUntil! - now) / 1000)})`
+                      : 'غير محمية'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Resource Building Stored Stock + Attack & Loot Panel */}
+          {selectedTile.kind === 'strategic_site' && (
+            <div className="p-3.5 rounded-lg bg-emerald-950/20 border border-emerald-500/35 space-y-3 text-xs text-slate-200">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 font-bold text-emerald-300">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{selectedTile.siteCategory || 'مبنى موارد'}</span>
+                </span>
+                <span className="text-[11px] font-num px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30">
+                  مستوى {selectedTile.resourceLevel ?? 1}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="p-2 rounded bg-slate-950/90 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">القمح</div>
+                  <div className="font-num font-bold text-amber-300 mt-0.5">
+                    {formatNumber(siteStock.wheat)}
+                  </div>
+                  <div className="text-[9px] text-slate-500 font-num">
+                    / {formatNumber(siteMaxStock.wheat)}
+                  </div>
+                </div>
+                <div className="p-2 rounded bg-slate-950/90 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">الخشب</div>
+                  <div className="font-num font-bold text-emerald-300 mt-0.5">
+                    {formatNumber(siteStock.wood)}
+                  </div>
+                  <div className="text-[9px] text-slate-500 font-num">
+                    / {formatNumber(siteMaxStock.wood)}
+                  </div>
+                </div>
+                <div className="p-2 rounded bg-slate-950/90 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">الحديد</div>
+                  <div className="font-num font-bold text-sky-300 mt-0.5">
+                    {formatNumber(siteStock.iron)}
+                  </div>
+                  <div className="text-[9px] text-slate-500 font-num">
+                    / {formatNumber(siteMaxStock.iron)}
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                هاجم هذا المبنى بقواتك لنهب الموارد المتوفرة ونقلها إلى مدينتك. تتجدد الموارد تلقائيًا بمرور الوقت ولا يُلغي هذا الهجوم درع حماية مدينتك.
+              </p>
+
+              {onDispatchAttack && (
+                <div className="space-y-2.5 pt-2 border-t border-emerald-500/20">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-slate-200 flex items-center gap-1.5">
+                      <Swords className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>إرسال قوة لنهب الموارد</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttackCounts({
+                          infantry: state.units.infantry ?? 0,
+                          tank: state.units.tank ?? 0,
+                          aircraft: state.units.aircraft ?? 0,
+                        })
+                      }
+                      className="text-[10px] font-bold text-amber-300 hover:text-amber-200 underline"
+                    >
+                      تحديد كل الجيش
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['infantry', 'tank', 'aircraft'] as const).map((uType) => {
+                      const maxAvail = state.units[uType] ?? 0;
+                      return (
+                        <div key={uType} className="space-y-1">
+                          <label className="text-[10px] text-slate-400 block truncate">
+                            {UNITS_META[uType].name} ({maxAvail})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={maxAvail}
+                            value={Math.min(attackCounts[uType], maxAvail)}
+                            onChange={(e) =>
+                              setAttackCounts((prev) => ({
+                                ...prev,
+                                [uType]: Math.max(
+                                  0,
+                                  Math.min(maxAvail, Number(e.target.value) || 0)
+                                ),
+                              }))
+                            }
+                            className="w-full px-2 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-slate-100 text-center"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-slate-300 bg-slate-950/75 px-2.5 py-1.5 rounded border border-slate-800">
+                    <span>سعة الحمل المختارة</span>
+                    <span className="font-num font-bold text-emerald-300">
+                      {formatNumber(armyCarryCapacity)} / {formatNumber(totalSiteLoot)} متاح
                     </span>
                   </div>
-                )}
 
-                <div className="grid grid-cols-3 gap-2">
-                  {(['infantry', 'tank', 'aircraft'] as const).map((uType) => {
-                    const maxAvail = state.units[uType] ?? 0;
-                    return (
-                      <div key={uType} className="space-y-1">
-                        <label className="text-[10px] text-slate-400 block truncate">
-                          {UNITS_META[uType].name} ({maxAvail})
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={maxAvail}
-                          value={Math.min(attackCounts[uType], maxAvail)}
-                          onChange={(e) =>
-                            setAttackCounts((prev) => ({
-                              ...prev,
-                              [uType]: Math.max(0, Math.min(maxAvail, Number(e.target.value) || 0)),
-                            }))
-                          }
-                          className="w-full px-2 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-slate-100 text-center"
-                        />
-                      </div>
-                    );
-                  })}
+                  <button
+                    type="button"
+                    disabled={totalSelectedTroops <= 0 || totalSiteLoot <= 0}
+                    onClick={() =>
+                      onDispatchAttack(selectedTile.id, {
+                        infantry: selectedInf,
+                        tank: selectedTnk,
+                        aircraft: selectedAir,
+                      })
+                    }
+                    className="w-full min-h-[42px] py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Swords className="w-4 h-4" />
+                    <span>
+                      {totalSiteLoot <= 0
+                        ? 'المخزون فارغ حاليًا (قيد التجدد)'
+                        : 'هجوم ونهب الموارد (يحفظ الدرع)'}
+                    </span>
+                  </button>
                 </div>
+              )}
+            </div>
+          )}
 
-                <button
-                  type="button"
-                  disabled={
-                    Math.min(attackCounts.infantry, state.units.infantry ?? 0) +
-                      Math.min(attackCounts.tank, state.units.tank ?? 0) +
-                      Math.min(attackCounts.aircraft, state.units.aircraft ?? 0) <=
-                    0
-                  }
-                  onClick={() =>
-                    onDispatchAttack(selectedTile.id, {
-                      infantry: Math.min(attackCounts.infantry, state.units.infantry ?? 0),
-                      tank: Math.min(attackCounts.tank, state.units.tank ?? 0),
-                      aircraft: Math.min(attackCounts.aircraft, state.units.aircraft ?? 0),
-                    })
-                  }
-                  className="w-full min-h-[42px] py-2 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold flex items-center justify-center gap-2 transition-colors"
-                >
-                  <Swords className="w-4 h-4" />
-                  <span>إرسال حملة الهجوم</span>
-                </button>
-              </>
-            )}
-          </div>
-        )}
+          {selectedTile.scouted && selectedTile.lastScoutInfo && (
+            <div className="p-3.5 rounded-lg bg-blue-950/35 border border-blue-500/30 space-y-1.5 text-xs">
+              <div className="font-bold text-blue-200">آخر معلومات الاستطلاع</div>
+              <p className="text-slate-300">{selectedTile.lastScoutInfo}</p>
+            </div>
+          )}
+
+          {selectedTile.kind !== 'player_city' && (
+            <div className="p-4 rounded-lg bg-slate-900/90 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-200 flex items-center gap-1.5">
+                  <Binoculars className="w-4 h-4 text-amber-400" />
+                  <span>إرسال حملة استطلاع</span>
+                </span>
+                <span className="text-slate-400 font-num">
+                  المسافة: {dist.toFixed(1)} قطاع
+                </span>
+              </div>
+
+              <div className="space-y-1.5 text-xs text-slate-300">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">نسبة الكشف الاستخباراتي</span>
+                  <span className="font-num font-bold text-amber-300">{reconRevealPct}%</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">كشافة الاستطلاع المتاحون</span>
+                  <span className="font-num font-bold text-sky-300">{state.units.scout}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">زمن الوصول</span>
+                  <span className="font-num">{formatDuration(outboundSec)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">زمن العودة (أسرع 20%)</span>
+                  <span className="font-num text-emerald-300">{formatDuration(returnSec)}</span>
+                </div>
+              </div>
+
+              {state.units.scout > 0 ? (
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="scout-count" className="text-xs text-slate-400 shrink-0">
+                      عدد الكشافة:
+                    </label>
+                    <input
+                      id="scout-count"
+                      type="number"
+                      min={1}
+                      max={state.units.scout}
+                      value={scoutCount}
+                      onChange={(e) =>
+                        setScoutCount(
+                          Math.max(1, Math.min(state.units.scout, Number(e.target.value) || 1))
+                        )
+                      }
+                      className="w-full px-3 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-slate-100"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDispatchRecon(selectedTile.id, scoutCount)}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <MapPin className="w-4 h-4" />
+                    <span>إرسال استطلاع الآن (يحافظ على درع الحماية)</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded bg-slate-950 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
+                  <Shield className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    لا تملك كشافة استطلاع حاليًا. تُفتح الثكنة العسكرية لتدريب الكشافة عند المبنى الرئيسي مستوى 9.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Military Attack Panel on Unprotected Rival Player Cities */}
+          {selectedTile.kind === 'npc_city' && onDispatchAttack && (
+            <div className="p-4 rounded-lg bg-rose-950/20 border border-rose-500/35 space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-rose-200 flex items-center gap-1.5">
+                  <Swords className="w-4 h-4 text-rose-400" />
+                  <span>شن هجوم عسكري على المدينة</span>
+                </span>
+              </div>
+
+              {isSelectedProtected ? (
+                <p className="text-[11px] text-sky-300">
+                  هذه المدينة محمية بدرع حماية حاليًا ولا يمكن مهاجمتها حتى انتهاء الدرع.
+                </p>
+              ) : (
+                <>
+                  {playerHasShield && (
+                    <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-500/50 text-[11px] text-amber-200 flex items-start gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        تنبيه هام: إرسال هجوم عسكري على مدينة لاعب أخرى سيُبطل درع الحماية الخاص بك فورًا دون أي تعويض!
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['infantry', 'tank', 'aircraft'] as const).map((uType) => {
+                      const maxAvail = state.units[uType] ?? 0;
+                      return (
+                        <div key={uType} className="space-y-1">
+                          <label className="text-[10px] text-slate-400 block truncate">
+                            {UNITS_META[uType].name} ({maxAvail})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={maxAvail}
+                            value={Math.min(attackCounts[uType], maxAvail)}
+                            onChange={(e) =>
+                              setAttackCounts((prev) => ({
+                                ...prev,
+                                [uType]: Math.max(
+                                  0,
+                                  Math.min(maxAvail, Number(e.target.value) || 0)
+                                ),
+                              }))
+                            }
+                            className="w-full px-2 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-slate-100 text-center"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={totalSelectedTroops <= 0}
+                    onClick={() =>
+                      onDispatchAttack(selectedTile.id, {
+                        infantry: selectedInf,
+                        tank: selectedTnk,
+                        aircraft: selectedAir,
+                      })
+                    }
+                    className="w-full min-h-[42px] py-2 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Swords className="w-4 h-4" />
+                    <span>إرسال حملة الهجوم</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </aside>
     </div>

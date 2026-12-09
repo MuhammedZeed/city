@@ -131,7 +131,7 @@ export const FounderVaultSection: React.FC<FounderVaultSectionProps> = ({
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
       setStatusMessage('تم تنزيل الوثيقة الكاملة المحدثة (v3.2) بنجاح.');
     } catch (err) {
       setErrorMessage(
@@ -185,7 +185,7 @@ export const FounderVaultSection: React.FC<FounderVaultSectionProps> = ({
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
 
       setStatusMessage(
         `تم تجهيز وتنزيل حزمة المشروعين والحزمة المشتركة بنجاح (${addedFiles} ملفًا).`

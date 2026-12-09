@@ -264,7 +264,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
   return (
     <div
       dir="rtl"
-      className="eng-auth-screen relative min-h-[100dvh] w-full overflow-x-clip bg-[#050A16] text-slate-100 flex flex-col touch-pan-y"
+      className="eng-auth-screen relative min-h-[100dvh] w-full overflow-x-clip bg-[#050A16] text-slate-100 flex flex-col touch-auto"
     >
       {/* Sovereign Head-of-State Strategic Background */}
       <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
@@ -317,7 +317,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start lg:items-center my-auto">
           {/* Right Column (RTL): Registration / Login Gate */}
           <div className="lg:col-span-7 xl:col-span-6 min-w-0 w-full">
-            <div className="eng-auth-card rounded-2xl bg-[#0B1325]/92 backdrop-blur-xl border border-slate-700/65 shadow-2xl p-4 sm:p-6 md:p-7 space-y-4 sm:space-y-5">
+            <div className="eng-auth-card rounded-2xl bg-[#0B1325]/95 md:bg-[#0B1325]/92 md:backdrop-blur-md border border-slate-700/65 shadow-2xl p-4 sm:p-6 md:p-7 space-y-4 sm:space-y-5">
               {/* Server Selector & Live Gate Status */}
               {servers.length > 0 && (
                 <div className="p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 space-y-2.5 text-xs">
@@ -654,7 +654,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                               value={nickname}
                               onChange={(e) => setNickname(e.target.value)}
                               placeholder="مثال: القائد سيف"
-                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                             />
                           </div>
                         </div>
@@ -671,7 +671,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                               value={fullName}
                               onChange={(e) => setFullName(e.target.value)}
                               placeholder="الاسم الثلاثي كما في الهوية"
-                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                             />
                           </div>
                         </div>
@@ -690,7 +690,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                               value={nationalId}
                               onChange={(e) => setNationalId(e.target.value)}
                               placeholder="10 أرقام"
-                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                             />
                           </div>
                         </div>
@@ -707,7 +707,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                               value={phone}
                               onChange={(e) => setPhone(e.target.value)}
                               placeholder="05XXXXXXXX"
-                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                             />
                           </div>
                         </div>
@@ -726,7 +726,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                               value={email}
                               onChange={(e) => setEmail(e.target.value)}
                               placeholder="name@example.com"
-                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                             />
                           </div>
                         </div>
@@ -742,7 +742,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                               value={transferRef}
                               onChange={(e) => setTransferRef(e.target.value)}
                               placeholder="اختياري — المهم إرفاق الفاتورة"
-                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                             />
                           </div>
                         </div>
@@ -763,7 +763,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
                                 placeholder="••••••••"
-                                className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                                className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                               />
                             </div>
                           </div>
@@ -780,7 +780,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                                 value={confirmPassword}
                                 onChange={(e) => setConfirmPassword(e.target.value)}
                                 placeholder="••••••••"
-                                className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                                className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                               />
                             </div>
                           </div>
@@ -980,7 +980,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                           value={loginIdentifier}
                           onChange={(e) => setLoginIdentifier(e.target.value)}
                           placeholder="name@example.com أو 05XXXXXXXX أو ENG-..."
-                          className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                          className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                         />
                       </div>
 
@@ -996,7 +996,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                             value={loginPassword}
                             onChange={(e) => setLoginPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full min-h-[44px] pr-9 pl-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                            className="w-full min-h-[44px] pr-9 pl-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                           />
                         </div>
                         <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
@@ -1036,19 +1036,19 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="eng-auth-card rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
+              <div className="eng-auth-card rounded-xl bg-[#0B1325]/90 md:bg-[#0B1325]/80 md:backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
                 <div className="text-xs font-bold text-amber-300">بداية متكافئة</div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
                   المبنى الرئيسي مستوى 1 وحماية مبتدئ 14 يومًا لجميع القادة الجدد.
                 </p>
               </div>
-              <div className="eng-auth-card rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
+              <div className="eng-auth-card rounded-xl bg-[#0B1325]/90 md:bg-[#0B1325]/80 md:backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
                 <div className="text-xs font-bold text-sky-300">توثيق العضوية</div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
                   مراجعة كل طلب تسجيل وصورة الفاتورة لضمان بيئة تنافسية منظمة.
                 </p>
               </div>
-              <div className="eng-auth-card rounded-xl bg-[#0B1325]/80 backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
+              <div className="eng-auth-card rounded-xl bg-[#0B1325]/90 md:bg-[#0B1325]/80 md:backdrop-blur-md border border-slate-700/60 p-3.5 space-y-1">
                 <div className="text-xs font-bold text-emerald-300">لعب وتنافس مستمر</div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
                   مستشارون متاحون على مدار الساعة، تحالفات، وأسطول بحري وتجاري متكامل.

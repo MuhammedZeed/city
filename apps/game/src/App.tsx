@@ -45,6 +45,7 @@ import {
   GameStateSyncResponse,
   MigrateLocalResponse,
   SMART_BOT_PLANS,
+  WorldMapSyncResponse,
   apiRequest,
   createInitialState,
   hydrateLoadedState,
@@ -98,6 +99,7 @@ import {
   startUpgradeBuilding,
   submitPaymentOrder,
   submitPlayerRegistration,
+  syncServerPlayersIntoWorldMap,
   unlinkTelegramAccount,
   updateTelegramAlerts,
 } from '@enginora/shared';
@@ -242,6 +244,7 @@ export default function App() {
   const dirtyRef = useRef<boolean>(false);
   const syncInFlightRef = useRef<boolean>(false);
   const debounceTimerRef = useRef<number | null>(null);
+  const lastServerPlayersRef = useRef<WorldMapSyncResponse['players']>([]);
 
   const pushToast = useCallback(
     (text: string, tone: ToastMessage['tone'] = 'info') => {
@@ -255,8 +258,12 @@ export default function App() {
   );
 
   const applyStateSync = useCallback((next: GameState) => {
-    stateRef.current = next;
-    setState(next);
+    const withWorld =
+      lastServerPlayersRef.current.length > 0
+        ? syncServerPlayersIntoWorldMap(next, lastServerPlayersRef.current, undefined, Date.now())
+        : next;
+    stateRef.current = withWorld;
+    setState(withWorld);
   }, []);
 
   const syncStateToServer = useCallback(
@@ -704,6 +711,7 @@ export default function App() {
     units: { infantry: number; tank: number; aircraft: number }
   ) => {
     const currentNow = Date.now();
+    const targetTile = state.worldMap.find((t) => t.id === tileId);
     const res = dispatchPlayerAttack(state, tileId, units, currentNow);
     if (res.error) {
       soundFx.play('error', state.soundEnabled);
@@ -715,7 +723,9 @@ export default function App() {
     pushToast(
       res.shieldCancelled
         ? 'انطلقت الحملة العسكرية وتم إلغاء درع الحماية فورًا.'
-        : 'انطلقت الحملة العسكرية نحو المدينة الهدف.',
+        : targetTile?.kind === 'strategic_site'
+          ? 'انطلقت الحملة العسكرية لنهب الموارد (درعك ما زال محميًا).'
+          : 'انطلقت الحملة العسكرية نحو المدينة الهدف.',
       res.shieldCancelled ? 'info' : 'success'
     );
   };
@@ -725,12 +735,43 @@ export default function App() {
     units: { infantry: number; tank: number; aircraft: number }
   ) => {
     const currentNow = Date.now();
-    if (isShieldActive(state, currentNow)) {
+    const targetTile = state.worldMap.find((t) => t.id === tileId);
+    if (targetTile?.kind === 'npc_city' && isShieldActive(state, currentNow)) {
       setShieldConfirmAttack({ tileId, units });
       return;
     }
     executeConfirmedAttack(tileId, units);
   };
+
+  const fetchServerWorldMap = useCallback(async () => {
+    const token = authTokenRef.current;
+    if (!token || stateRef.current.registration.status !== 'approved') return;
+    try {
+      const res = await apiRequest<WorldMapSyncResponse>(
+        API_ENDPOINTS.gameWorldMap,
+        { token, baseUrl: API_BASE_URL }
+      );
+      lastServerPlayersRef.current = res.players;
+      const syncNow = res.serverTimeUtc || Date.now();
+      setState((prev) => {
+        const synced = syncServerPlayersIntoWorldMap(prev, res.players, undefined, syncNow);
+        stateRef.current = synced;
+        return synced;
+      });
+    } catch {
+      // Ignore transient offline error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authToken || state.registration.status !== 'approved') return;
+    void fetchServerWorldMap();
+    if (activeSection !== 'world_map') return;
+    const id = window.setInterval(() => {
+      void fetchServerWorldMap();
+    }, 20_000);
+    return () => window.clearInterval(id);
+  }, [authToken, state.registration.status, activeSection, fetchServerWorldMap]);
 
   const handleClaimQuest = (questId: string) => {
     const res = claimQuest(state, questId);

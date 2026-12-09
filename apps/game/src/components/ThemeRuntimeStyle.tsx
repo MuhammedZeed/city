@@ -113,6 +113,13 @@ export const ThemeRuntimeStyle: React.FC<ThemeRuntimeStyleProps> = ({
   -webkit-backdrop-filter: blur(var(--eng-blur)) !important;
 }
 
+@media (max-width: 767px) {
+  .eng-auth-card {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
 .glass-subpanel {
   background: ${subpanelBg} !important;
   border-color: var(--eng-border) !important;

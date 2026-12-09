@@ -25,6 +25,7 @@ import {
   getGameGraphicBinary,
   getPlayerCoopQuestsStatus,
   getPlayerStateWithConfig,
+  getServerWorldMapSnapshot,
   issueEmailCode,
   listAdminBackups,
   listPlayersForAdmin,
@@ -1082,6 +1083,7 @@ export default {
         path === '/api/game/payment-orders' ||
         path === '/api/game/migrate-local' ||
         path === '/api/game/reset' ||
+        path === '/api/game/world-map' ||
         path === '/api/game/coop-quests' ||
         path === '/api/game/coop-quests/claim'
       ) {
@@ -1335,6 +1337,38 @@ export default {
               revision: res.revision,
               state: res.state,
               adminConfig: res.adminConfig,
+              serverTimeUtc: now,
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        if (path === '/api/game/world-map') {
+          if (request.method !== 'GET') {
+            return jsonResponse(
+              { ok: false, error: 'Method Not Allowed' },
+              405,
+              corsHeaders,
+              { Allow: 'GET, OPTIONS' }
+            );
+          }
+          const worldRes = await getServerWorldMapSnapshot(env.DB, session.accountId, now);
+          if (!worldRes.ok) {
+            return jsonResponse(
+              { ok: false, error: worldRes.error },
+              worldRes.status,
+              corsHeaders
+            );
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              serverId: worldRes.serverId,
+              serverName: worldRes.serverName,
+              capacity: worldRes.capacity,
+              playersCount: worldRes.playersCount,
+              players: worldRes.players,
               serverTimeUtc: now,
             },
             200,

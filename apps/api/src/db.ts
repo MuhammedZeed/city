@@ -15,8 +15,15 @@ import {
   COOP_QUESTS_CATALOG,
   GAME_GRAPHIC_ASSET_KEYS_SET,
   JsonObject,
+  WORLD_MAX_X,
+  WORLD_MAX_Y,
+  WORLD_MIN_X,
+  WORLD_MIN_Y,
+  assignNextServerCityCoords,
   buildInitialPlayerState,
   createDefaultAdminConfig,
+  generateWorldResourceSites,
+  getDeterministicTerrainAt,
   isLegacyPlateauMonthlyRewards,
 } from './defaults';
 import { EmailPurpose } from './email';
@@ -2330,11 +2337,6 @@ export async function adminSavePlayerState(
     };
   }
 
-  const serialized = JSON.stringify(nextState);
-  if (serialized.length > 1_600_000) {
-    return { ok: false, status: 413, error: 'حجم الحالة يتجاوز الحد المسموح.' };
-  }
-
   const reg = asObject(nextState.registration);
   const regStatus = String(reg?.status ?? player.registration_status);
   const commanderName =
@@ -2345,6 +2347,21 @@ export async function adminSavePlayerState(
     typeof nextState.selectedServerId === 'string'
       ? nextState.selectedServerId
       : player.selected_server_id;
+
+  if (regStatus === 'approved') {
+    nextState = await ensureApprovedPlayerCoordsOnServer(
+      db,
+      params.accountId,
+      serverId,
+      nextState,
+      params.now
+    );
+  }
+
+  const serialized = JSON.stringify(nextState);
+  if (serialized.length > 1_600_000) {
+    return { ok: false, status: 413, error: 'حجم الحالة يتجاوز الحد المسموح.' };
+  }
 
   await db.batch([
     db
@@ -2374,6 +2391,304 @@ export async function adminSavePlayerState(
     revision: row.revision + 1,
     state: returnedState,
     adminConfig: roleAdminConfig,
+  };
+}
+
+function isValidCityCoordPair(coords: unknown): coords is { x: number; y: number } {
+  const obj = asObject(coords);
+  if (!obj) return false;
+  const x = Number(obj.x);
+  const y = Number(obj.y);
+  return (
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    x >= WORLD_MIN_X &&
+    x <= WORLD_MAX_X &&
+    y >= WORLD_MIN_Y &&
+    y <= WORLD_MAX_Y
+  );
+}
+
+function stampCityCoordsIntoPlayerState(
+  state: JsonObject,
+  coords: { x: number; y: number },
+  now: number
+): JsonObject {
+  const terrain = getDeterministicTerrainAt(coords.x, coords.y);
+  const hqLevel = Math.max(1, getBuildingLvFromState(state, 'hq'));
+  const commanderName =
+    typeof state.commanderName === 'string' && state.commanderName.trim()
+      ? state.commanderName.trim()
+      : 'قائد';
+  const cityName =
+    typeof state.cityName === 'string' && state.cityName.trim()
+      ? state.cityName.trim()
+      : 'عاصمة التاج';
+  const protectionEndsAt = Number(state.protectionEndsAt ?? 0);
+  const shieldEndsAt = Number(state.shieldEndsAt ?? 0);
+  const activeShield = Math.max(protectionEndsAt, shieldEndsAt);
+
+  const prevTiles = asArray(state.worldMap)
+    .map(asObject)
+    .filter((t): t is JsonObject => Boolean(t && t.kind !== 'player_city'));
+
+  const playerCityTile: JsonObject = {
+    id: `tile-${coords.x}-${coords.y}`,
+    x: coords.x,
+    y: coords.y,
+    terrain,
+    kind: 'player_city',
+    name: cityName,
+    ownerName: commanderName,
+    hqLevel,
+    points: Math.max(120, hqLevel * 45),
+    ...(activeShield > now ? { protectedUntil: activeShield } : {}),
+    scouted: true,
+    isRealPlayer: true,
+  };
+
+  return {
+    ...state,
+    cityCoords: coords,
+    cityCoordsAssigned: true,
+    cityTerrain: terrain,
+    worldMap: [playerCityTile, ...prevTiles],
+  };
+}
+
+export async function ensureApprovedPlayerCoordsOnServer(
+  db: D1Database,
+  accountId: string,
+  serverId: string,
+  stateObj: JsonObject,
+  now: number
+): Promise<JsonObject> {
+  const resourceSites = generateWorldResourceSites();
+  const resourceCoords = resourceSites.map((s) => ({ x: s.x, y: s.y }));
+  const resourceCoordSet = new Set(resourceCoords.map((c) => `${c.x},${c.y}`));
+
+  const res = await db
+    .prepare(
+      `SELECT p.account_id, s.state_json
+       FROM players p
+       JOIN player_states s ON s.account_id = p.account_id
+       WHERE p.selected_server_id = ? AND p.registration_status = 'approved'
+       ORDER BY p.created_at ASC`
+    )
+    .bind(serverId)
+    .all<{ account_id: string; state_json: string }>();
+
+  const occupiedByOthers: Array<{ x: number; y: number }> = [];
+  const otherSet = new Set<string>();
+
+  for (const r of res.results ?? []) {
+    if (r.account_id === accountId) continue;
+    try {
+      const parsed = JSON.parse(r.state_json) as JsonObject;
+      if (parsed.cityCoordsAssigned === true && isValidCityCoordPair(parsed.cityCoords)) {
+        const key = `${parsed.cityCoords.x},${parsed.cityCoords.y}`;
+        if (!otherSet.has(key)) {
+          otherSet.add(key);
+          occupiedByOthers.push({ x: parsed.cityCoords.x, y: parsed.cityCoords.y });
+        }
+      }
+    } catch {
+      // ignore malformed state row
+    }
+  }
+
+  const currentAssigned = stateObj.cityCoordsAssigned === true && isValidCityCoordPair(stateObj.cityCoords);
+  const currentKey = isValidCityCoordPair(stateObj.cityCoords)
+    ? `${stateObj.cityCoords.x},${stateObj.cityCoords.y}`
+    : '';
+  const needsReassign =
+    !currentAssigned ||
+    !currentKey ||
+    otherSet.has(currentKey) ||
+    resourceCoordSet.has(currentKey);
+
+  const chosenCoords = needsReassign
+    ? assignNextServerCityCoords(occupiedByOthers, resourceCoords, accountId)
+    : { x: (stateObj.cityCoords as { x: number; y: number }).x, y: (stateObj.cityCoords as { x: number; y: number }).y };
+
+  return stampCityCoordsIntoPlayerState(stateObj, chosenCoords, now);
+}
+
+export async function getServerWorldMapSnapshot(
+  db: D1Database,
+  accountId: string,
+  now: number
+): Promise<
+  | {
+      ok: true;
+      serverId: string;
+      serverName: string;
+      capacity: number;
+      playersCount: number;
+      players: Array<{
+        accountId: string;
+        commanderName: string;
+        cityName: string;
+        x: number;
+        y: number;
+        hqLevel: number;
+        points: number;
+        protectedUntil?: number;
+        lootStock?: { wheat: number; wood: number; iron: number };
+      }>;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const adminConfig = await ensurePlatformConfig(db, now);
+  const player = await findPlayerById(db, accountId);
+  if (!player) {
+    return { ok: false, status: 404, error: 'الحساب غير موجود.' };
+  }
+
+  const serverId = player.selected_server_id || 'srv-1';
+  const servers = asArray(adminConfig.servers).map(asObject).filter(Boolean) as JsonObject[];
+  const matchedSrv = servers.find((s) => String(s.id) === serverId);
+  const serverName = matchedSrv
+    ? `[${String(matchedSrv.code ?? serverId)}] ${String(matchedSrv.name ?? serverId)}`
+    : serverId;
+  const capacity = Math.max(150, Math.floor(Number(matchedSrv?.capacity ?? 150) || 150));
+
+  const resourceSites = generateWorldResourceSites();
+  const resourceCoords = resourceSites.map((s) => ({ x: s.x, y: s.y }));
+  const resourceCoordSet = new Set(resourceCoords.map((c) => `${c.x},${c.y}`));
+
+  const res = await db
+    .prepare(
+      `SELECT p.account_id, p.commander_name, s.state_json, s.revision
+       FROM players p
+       JOIN player_states s ON s.account_id = p.account_id
+       WHERE p.selected_server_id = ? AND p.registration_status = 'approved'
+       ORDER BY p.created_at ASC`
+    )
+    .bind(serverId)
+    .all<{ account_id: string; commander_name: string; state_json: string; revision: number }>();
+
+  const rows = res.results ?? [];
+  const occupiedCoords: Array<{ x: number; y: number }> = [];
+  const occupiedKeys = new Set<string>();
+  const persistUpdates: D1PreparedStatement[] = [];
+  const players: Array<{
+    accountId: string;
+    commanderName: string;
+    cityName: string;
+    x: number;
+    y: number;
+    hqLevel: number;
+    points: number;
+    protectedUntil?: number;
+    lootStock?: { wheat: number; wood: number; iron: number };
+  }> = [];
+
+  for (const r of rows) {
+    let parsed: JsonObject = {};
+    try {
+      parsed = JSON.parse(r.state_json) as JsonObject;
+    } catch {
+      continue;
+    }
+
+    const validExisting =
+      parsed.cityCoordsAssigned === true &&
+      isValidCityCoordPair(parsed.cityCoords) &&
+      !occupiedKeys.has(`${parsed.cityCoords.x},${parsed.cityCoords.y}`) &&
+      !resourceCoordSet.has(`${parsed.cityCoords.x},${parsed.cityCoords.y}`);
+
+    const coords = validExisting
+      ? {
+          x: Number((parsed.cityCoords as { x: number }).x),
+          y: Number((parsed.cityCoords as { y: number }).y),
+        }
+      : assignNextServerCityCoords(occupiedCoords, resourceCoords, r.account_id);
+
+    occupiedCoords.push(coords);
+    occupiedKeys.add(`${coords.x},${coords.y}`);
+
+    if (!validExisting) {
+      const updatedState = stampCityCoordsIntoPlayerState(parsed, coords, now);
+      const serialized = JSON.stringify(updatedState);
+      if (serialized.length <= 1_600_000) {
+        persistUpdates.push(
+          db
+            .prepare(
+              `UPDATE player_states
+               SET state_json = ?, revision = revision + 1, updated_at = ?
+               WHERE account_id = ? AND revision = ?`
+            )
+            .bind(serialized, now, r.account_id, r.revision)
+        );
+      }
+    }
+
+    const buildings = asArray(parsed.buildings).map(asObject).filter(Boolean) as JsonObject[];
+    const hqLevel = Math.max(1, getBuildingLvFromState(parsed, 'hq'));
+    const buildingPts = buildings.reduce(
+      (sum, b) => sum + Math.max(0, Math.floor(Number(b.level ?? 0) || 0)) * 15,
+      0
+    );
+    const unitsObj = asObject(parsed.units) ?? {};
+    const armyPts = Math.floor(
+      (Math.max(0, Number(unitsObj.infantry ?? 0) || 0) +
+        Math.max(0, Number(unitsObj.tank ?? 0) || 0) * 3 +
+        Math.max(0, Number(unitsObj.aircraft ?? 0) || 0) * 4) /
+        2
+    );
+    const points = Math.max(120, buildingPts + armyPts);
+
+    const activeShield = Math.max(
+      Number(parsed.protectionEndsAt ?? 0) || 0,
+      Number(parsed.shieldEndsAt ?? 0) || 0
+    );
+
+    const resObj = asObject(parsed.resources) ?? {};
+    const lootStock = {
+      wheat: Math.max(0, Math.floor(Number(resObj.wheat ?? 0) || 0)),
+      wood: Math.max(0, Math.floor(Number(resObj.wood ?? 0) || 0)),
+      iron: Math.max(0, Math.floor(Number(resObj.iron ?? 0) || 0)),
+    };
+
+    const reg = asObject(parsed.registration);
+    const commanderName =
+      typeof parsed.commanderName === 'string' && parsed.commanderName.trim()
+        ? parsed.commanderName.trim()
+        : typeof reg?.nickname === 'string' && reg.nickname.trim()
+          ? reg.nickname.trim()
+          : r.commander_name;
+    const cityName =
+      typeof parsed.cityName === 'string' && parsed.cityName.trim()
+        ? parsed.cityName.trim()
+        : `مدينة ${commanderName}`;
+
+    players.push({
+      accountId: r.account_id,
+      commanderName,
+      cityName,
+      x: coords.x,
+      y: coords.y,
+      hqLevel,
+      points,
+      ...(activeShield > now ? { protectedUntil: activeShield } : {}),
+      lootStock,
+    });
+  }
+
+  if (persistUpdates.length > 0) {
+    for (let i = 0; i < persistUpdates.length; i += 25) {
+      await db.batch(persistUpdates.slice(i, i + 25));
+    }
+  }
+
+  return {
+    ok: true,
+    serverId,
+    serverName,
+    capacity,
+    playersCount: players.length,
+    players,
   };
 }
 
