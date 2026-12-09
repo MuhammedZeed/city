@@ -1735,11 +1735,14 @@ export const TERRAIN_LABELS: Record<TerrainType, string> = {
   coast: 'سواحل',
 };
 
-export function generateInitialWorldMap(now: number): WorldTile[] {
-  const tiles: WorldTile[] = [];
-  const centerX = 412;
-  const centerY = 288;
+export const WORLD_CENTER_X = 412;
+export const WORLD_CENTER_Y = 288;
+export const WORLD_MIN_X = 376;
+export const WORLD_MAX_X = 448;
+export const WORLD_MIN_Y = 260;
+export const WORLD_MAX_Y = 316;
 
+export function getDeterministicTerrainAt(x: number, y: number): TerrainType {
   const terrainPattern: TerrainType[] = [
     'plains',
     'forest',
@@ -1749,173 +1752,224 @@ export function generateInitialWorldMap(now: number): WorldTile[] {
     'desert',
     'forest',
   ];
+  const idx = Math.abs(x * 7 + y * 13) % terrainPattern.length;
+  return terrainPattern[idx];
+}
 
-  const npcCities: Record<
-    string,
-    {
-      name: string;
-      owner: string;
-      hq: number;
-      points: number;
-      protectedDays: number;
-      terrain: TerrainType;
-      loot: ResourceBundle;
-    }
-  > = {
-    '410,287': {
-      name: 'مدينة المجد',
-      owner: 'القائد طارق',
-      hq: 3,
-      points: 420,
-      protectedDays: 11,
-      terrain: 'plains',
-      loot: { wheat: 620, wood: 480, iron: 390 },
-    },
-    '414,287': {
-      name: 'بوابة النور',
-      owner: 'الأمير سيف',
-      hq: 4,
-      points: 610,
-      protectedDays: 0,
-      terrain: 'forest',
-      loot: { wheat: 850, wood: 940, iron: 510 },
-    },
-    '411,290': {
-      name: 'حصن الفولاذ',
-      owner: 'القائدة نورة',
-      hq: 2,
-      points: 290,
-      protectedDays: 13,
-      terrain: 'mountains',
-      loot: { wheat: 310, wood: 350, iron: 480 },
-    },
-    '415,289': {
-      name: 'ميناء الخليج',
-      owner: 'المهندس راشد',
-      hq: 5,
-      points: 940,
-      protectedDays: 0,
-      terrain: 'coast',
-      loot: { wheat: 1100, wood: 980, iron: 820 },
-    },
-    '409,289': {
-      name: 'الواحة الخضراء',
-      owner: 'القائد فيصل',
-      hq: 3,
-      points: 470,
-      protectedDays: 6,
-      terrain: 'plains',
-      loot: { wheat: 540, wood: 410, iron: 300 },
-    },
+export function createWildernessTileAt(x: number, y: number): WorldTile {
+  const terrain = getDeterministicTerrainAt(x, y);
+  return {
+    id: `tile-${x}-${y}`,
+    x,
+    y,
+    terrain,
+    kind: 'wilderness',
+    name: TERRAIN_LABELS[terrain],
+    scouted: false,
   };
+}
 
-  const strategicSites: Record<
-    string,
-    {
-      name: string;
-      siteCategory: WorldTile['siteCategory'];
-      terrain: TerrainType;
-    }
-  > = {
-    '413,286': {
-      name: 'محطة رصد التل الشمالي',
-      siteCategory: 'موقع مراقبة',
-      terrain: 'mountains',
-    },
-    '411,286': {
-      name: 'غابة الإمداد المركزية',
-      siteCategory: 'مورد استراتيجي',
-      terrain: 'forest',
-    },
-    '413,289': {
-      name: 'معبر الوادي التجاري',
-      siteCategory: 'ممر استراتيجي',
-      terrain: 'plains',
-    },
-    '410,290': {
-      name: 'سوق القوافل الإقليمي',
-      siteCategory: 'موقع تجاري',
-      terrain: 'desert',
-    },
-    '415,286': {
-      name: 'القطاع العسكري الشرقي',
-      siteCategory: 'موقع عسكري',
-      terrain: 'mountains',
-    },
-  };
+interface ResourceSiteTemplate {
+  x: number;
+  y: number;
+  name: string;
+  siteCategory: NonNullable<WorldTile['siteCategory']>;
+  terrain: TerrainType;
+  level: number;
+  stock: ResourceBundle;
+}
 
-  for (let dy = -4; dy <= 4; dy++) {
-    for (let dx = -5; dx <= 5; dx++) {
-      const x = centerX + dx;
-      const y = centerY + dy;
+const STARTER_RESOURCE_SITES: Array<{
+  x: number;
+  y: number;
+  name: string;
+  siteCategory: NonNullable<WorldTile['siteCategory']>;
+  terrain: TerrainType;
+  level: number;
+}> = [
+  { x: 413, y: 286, name: 'محطة إمداد التل الشمالي', siteCategory: 'مورد استراتيجي', terrain: 'mountains', level: 2 },
+  { x: 411, y: 286, name: 'مزرعة وغابة الإمداد', siteCategory: 'مورد استراتيجي', terrain: 'forest', level: 2 },
+  { x: 413, y: 290, name: 'مستودع الوادي التجاري', siteCategory: 'موقع تجاري', terrain: 'plains', level: 2 },
+  { x: 410, y: 290, name: 'منجم ومخزن القوافل', siteCategory: 'موقع عسكري', terrain: 'desert', level: 3 },
+];
+
+function buildResourceStockForCategory(
+  siteCategory: NonNullable<WorldTile['siteCategory']>,
+  level: number,
+  seed: number
+): ResourceBundle {
+  const mult = 1 + (level - 1) * 0.45;
+  const jitter = 0.9 + ((Math.abs(seed) % 5) * 0.06);
+  const scale = (v: number) => Math.round((v * mult * jitter) / 10) * 10;
+
+  switch (siteCategory) {
+    case 'مورد استراتيجي':
+      return { wheat: scale(1350), wood: scale(1550), iron: scale(650) };
+    case 'موقع عسكري':
+      return { wheat: scale(700), wood: scale(800), iron: scale(1650) };
+    case 'موقع تجاري':
+      return { wheat: scale(1250), wood: scale(1150), iron: scale(1100) };
+    case 'موقع مراقبة':
+      return { wheat: scale(950), wood: scale(1050), iron: scale(1050) };
+    case 'ممر استراتيجي':
+    default:
+      return { wheat: scale(1400), wood: scale(950), iron: scale(900) };
+  }
+}
+
+export function generateWorldResourceSites(): ResourceSiteTemplate[] {
+  const sites: ResourceSiteTemplate[] = [];
+  const usedKeys = new Set<string>();
+
+  for (const s of STARTER_RESOURCE_SITES) {
+    usedKeys.add(`${s.x},${s.y}`);
+    sites.push({
+      ...s,
+      stock: buildResourceStockForCategory(s.siteCategory, s.level, s.x * 17 + s.y * 31),
+    });
+  }
+
+  const categories: Array<{
+    cat: NonNullable<WorldTile['siteCategory']>;
+    titles: string[];
+  }> = [
+    { cat: 'مورد استراتيجي', titles: ['منشرة غابات الإمداد', 'صومعة الحبوب الإقليمية', 'واحة الحصاد الكبرى'] },
+    { cat: 'موقع عسكري', titles: ['منجم الحديد المحصن', 'مستودع الذخيرة والمعدن', 'محجر الفولاذ الشمالي'] },
+    { cat: 'موقع تجاري', titles: ['مستودع القوافل التجارية', 'سوق التبادل الإقليمي', 'محطة تموين الطرق'] },
+    { cat: 'ممر استراتيجي', titles: ['مزرعة المعبر الحيوي', 'مخزن الوادي اللوجستي', 'نقطة إمداد الممر'] },
+    { cat: 'موقع مراقبة', titles: ['برج تموين المرتفعات', 'مركز إمداد الاستطلاع', 'قاعدة الرصد والتموين'] },
+  ];
+
+  for (let gy = WORLD_MIN_Y + 3; gy <= WORLD_MAX_Y - 2; gy += 5) {
+    for (let gx = WORLD_MIN_X + 1; gx <= WORLD_MAX_X - 1; gx += 7) {
+      const hash = Math.abs(gx * 37 + gy * 73);
+      const ox = gx === WORLD_CENTER_X && gy === WORLD_CENTER_Y ? 2 : ((hash % 3) - 1);
+      const oy = gx === WORLD_CENTER_X && gy === WORLD_CENTER_Y ? 0 : (((hash >> 2) % 3) - 1);
+      const x = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, gx + ox));
+      const y = Math.max(WORLD_MIN_Y, Math.min(WORLD_MAX_Y, gy + oy));
       const key = `${x},${y}`;
 
-      if (x === centerX && y === centerY) {
-        tiles.push({
-          id: `tile-${x}-${y}`,
-          x,
-          y,
-          terrain: 'plains',
-          kind: 'player_city',
-          name: 'عاصمة التاج',
-          ownerName: 'أنت',
-          hqLevel: 1,
-          points: 120,
-          protectedUntil: now + PROTECTION_DURATION_MS,
-          scouted: true,
-        });
+      if ((x === WORLD_CENTER_X && y === WORLD_CENTER_Y) || usedKeys.has(key)) {
         continue;
       }
+      usedKeys.add(key);
 
-      const npc = npcCities[key];
-      if (npc) {
-        tiles.push({
-          id: `tile-${x}-${y}`,
-          x,
-          y,
-          terrain: npc.terrain,
-          kind: 'npc_city',
-          name: npc.name,
-          ownerName: npc.owner,
-          hqLevel: npc.hq,
-          points: npc.points,
-          protectedUntil:
-            npc.protectedDays > 0
-              ? now + npc.protectedDays * 24 * 60 * 60 * 1000
-              : undefined,
-          scouted: false,
-          mockLootStock: npc.loot,
-        });
-        continue;
-      }
+      const catEntry = categories[hash % categories.length];
+      const title = catEntry.titles[(hash >> 3) % catEntry.titles.length];
+      const dist = Math.hypot(x - WORLD_CENTER_X, y - WORLD_CENTER_Y);
+      const level = Math.min(5, Math.max(1, Math.round(1 + dist / 10)));
+      const terrain = getDeterministicTerrainAt(x, y);
 
-      const site = strategicSites[key];
-      if (site) {
-        tiles.push({
-          id: `tile-${x}-${y}`,
-          x,
-          y,
-          terrain: site.terrain,
-          kind: 'strategic_site',
-          name: site.name,
-          siteCategory: site.siteCategory,
-          scouted: false,
-        });
-        continue;
-      }
-
-      const idx = Math.abs(x * 7 + y * 13) % terrainPattern.length;
-      const terrain = terrainPattern[idx];
-      tiles.push({
-        id: `tile-${x}-${y}`,
+      sites.push({
         x,
         y,
+        name: `${title} (م${level})`,
+        siteCategory: catEntry.cat,
         terrain,
-        kind: 'wilderness',
-        name: TERRAIN_LABELS[terrain],
-        scouted: false,
+        level,
+        stock: buildResourceStockForCategory(catEntry.cat, level, hash),
       });
     }
+  }
+
+  return sites;
+}
+
+export function assignNextServerCityCoords(
+  occupiedCityCoords: Array<{ x: number; y: number }>,
+  resourceCoords: Array<{ x: number; y: number }>,
+  seedKey = ''
+): { x: number; y: number } {
+  const blocked = new Set(resourceCoords.map((c) => `${c.x},${c.y}`));
+  const citySet = new Set(occupiedCityCoords.map((c) => `${c.x},${c.y}`));
+
+  let seedHash = 0;
+  for (let i = 0; i < seedKey.length; i++) {
+    seedHash = (seedHash * 31 + seedKey.charCodeAt(i)) >>> 0;
+  }
+  const preferredAngle = ((seedHash % 360) * Math.PI) / 180;
+
+  const candidates: Array<{ x: number; y: number; ringScore: number }> = [];
+  for (let y = WORLD_MIN_Y; y <= WORLD_MAX_Y; y++) {
+    for (let x = WORLD_MIN_X; x <= WORLD_MAX_X; x++) {
+      const key = `${x},${y}`;
+      if (blocked.has(key) || citySet.has(key)) continue;
+      const dx = x - WORLD_CENTER_X;
+      const dy = y - WORLD_CENTER_Y;
+      const distSq = dx * dx + dy * dy;
+      const angle = Math.atan2(dy, dx);
+      const angularBias = Math.abs(Math.atan2(Math.sin(angle - preferredAngle), Math.cos(angle - preferredAngle)));
+      candidates.push({ x, y, ringScore: distSq + angularBias * 0.35 });
+    }
+  }
+  candidates.sort((a, b) => a.ringScore - b.ringScore);
+
+  for (const minDistSq of [9, 4, 1]) {
+    for (const cand of candidates) {
+      let tooClose = false;
+      for (const occ of occupiedCityCoords) {
+        const dx = cand.x - occ.x;
+        const dy = cand.y - occ.y;
+        if (dx * dx + dy * dy < minDistSq) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (!tooClose) {
+        return { x: cand.x, y: cand.y };
+      }
+    }
+  }
+
+  return { x: WORLD_CENTER_X, y: WORLD_CENTER_Y };
+}
+
+export function generateInitialWorldMap(
+  now: number,
+  options?: {
+    playerCoords?: { x: number; y: number };
+    cityName?: string;
+    commanderName?: string;
+  }
+): WorldTile[] {
+  const playerX = options?.playerCoords?.x ?? WORLD_CENTER_X;
+  const playerY = options?.playerCoords?.y ?? WORLD_CENTER_Y;
+  const cityName = options?.cityName ?? 'عاصمة التاج';
+
+  const tiles: WorldTile[] = [
+    {
+      id: `tile-${playerX}-${playerY}`,
+      x: playerX,
+      y: playerY,
+      terrain: getDeterministicTerrainAt(playerX, playerY),
+      kind: 'player_city',
+      name: cityName,
+      ownerName: options?.commanderName ?? 'أنت',
+      hqLevel: 1,
+      points: 120,
+      protectedUntil: now + PROTECTION_DURATION_MS,
+      scouted: true,
+      isRealPlayer: true,
+    },
+  ];
+
+  const sites = generateWorldResourceSites();
+  for (const site of sites) {
+    if (site.x === playerX && site.y === playerY) continue;
+    tiles.push({
+      id: `tile-${site.x}-${site.y}`,
+      x: site.x,
+      y: site.y,
+      terrain: site.terrain,
+      kind: 'strategic_site',
+      name: site.name,
+      siteCategory: site.siteCategory,
+      resourceLevel: site.level,
+      scouted: false,
+      mockLootStock: { ...site.stock },
+      maxLootStock: { ...site.stock },
+      lastReplenishAt: now,
+    });
   }
 
   return tiles;

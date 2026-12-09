@@ -291,18 +291,57 @@ export interface TrainingQueueItem {
   endsAt: number;
 }
 
+export interface HealingQueueItem {
+  id: string;
+  unitType: UnitType;
+  count: number;
+  completedCount: number;
+  perUnitDurationSec: number;
+  startedAt: number;
+  nextUnitEndsAt: number;
+  endsAt: number;
+  cost: ResourceBundle;
+}
+
+export type RtsQualityPreset = 'low' | 'medium' | 'high';
+export type RtsFormationType = 'line' | 'column' | 'wedge' | 'box';
+export type RtsStanceType = 'aggressive' | 'defensive' | 'hold_fire';
+
+export interface RtsPreferences {
+  quality?: RtsQualityPreset;
+  showDamageNumbers?: boolean;
+  formation?: RtsFormationType;
+  stance?: RtsStanceType;
+}
+
+export interface BattleResolutionSummary {
+  winner: 'attacker' | 'defender';
+  seed: number;
+  microModifier: number;
+  attackerLosses: Record<UnitType, number>;
+  attackerWounded: Record<UnitType, number>;
+  defenderLosses: Record<UnitType, number>;
+  defenderWounded: Record<UnitType, number>;
+}
+
 export interface MarchItem {
   id: string;
-  mission: 'recon' | 'resource_raid' | 'player_attack';
+  mission: 'recon' | 'resource_raid' | 'player_attack' | 'gather_node' | 'pve_camp';
   targetTileId: string;
   targetName: string;
   targetCoords: { x: number; y: number };
   units: Record<UnitType, number>;
-  phase: 'OUTBOUND' | 'RETURNING';
+  phase: 'OUTBOUND' | 'GATHERING' | 'RETURNING';
   startedAt: number;
   arrivalAt: number;
+  gatherEndsAt?: number;
   returnAt: number;
+  recalledAt?: number;
+  path?: { x: number; y: number }[];
+  microModifier?: number;
   loot?: ResourceBundle;
+  resourceReward?: Partial<Record<MarketResourceId, number>>;
+  battleSummary?: BattleResolutionSummary;
 }
 
 export interface SeaExpedition {
@@ -369,6 +408,11 @@ export interface WorldTile {
   scouted?: boolean;
   lastScoutInfo?: string;
   mockLootStock?: ResourceBundle;
+  maxLootStock?: ResourceBundle;
+  lastReplenishAt?: number;
+  resourceLevel?: number;
+  ownerAccountId?: string;
+  isRealPlayer?: boolean;
 }
 
 export interface GemLedger {
@@ -681,6 +725,7 @@ export interface GameState {
   commanderName: string;
   cityName: string;
   cityCoords: { x: number; y: number };
+  cityCoordsAssigned?: boolean;
   cityTerrain: TerrainType;
   createdAt: number;
   lastTickAt: number;
@@ -709,6 +754,9 @@ export interface GameState {
   researchQueue: ResearchQueueItem[];
   units: Record<UnitType, number>;
   trainingQueue: TrainingQueueItem[];
+  woundedUnits?: Record<UnitType, number>;
+  healingQueue?: HealingQueueItem[];
+  rtsPreferences?: RtsPreferences;
   marches: MarchItem[];
   speedUpCards: Record<SpeedUpTierId, number>;
   questClaims: Record<string, boolean>;

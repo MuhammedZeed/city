@@ -30,6 +30,7 @@ export const API_ENDPOINTS = {
   gamePaymentOrders: '/api/game/payment-orders',
   gameMigrateLocal: '/api/game/migrate-local',
   gameReset: '/api/game/reset',
+  gameWorldMap: '/api/game/world-map',
   coopQuests: '/api/game/coop-quests',
   coopQuestsClaim: '/api/game/coop-quests/claim',
 
@@ -197,6 +198,26 @@ export interface CoopQuestClaimResponse {
   state: GameState;
   revision: number;
   quests: CoopQuestLiveStatus[];
+  serverTimeUtc: number;
+}
+
+export interface WorldMapSyncResponse {
+  ok: true;
+  serverId: string;
+  serverName: string;
+  capacity: number;
+  playersCount: number;
+  players: Array<{
+    accountId: string;
+    commanderName: string;
+    cityName: string;
+    x: number;
+    y: number;
+    hqLevel: number;
+    points: number;
+    protectedUntil?: number;
+    lootStock?: { wheat: number; wood: number; iron: number };
+  }>;
   serverTimeUtc: number;
 }
 

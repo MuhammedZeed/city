@@ -30,8 +30,16 @@ import {
   UNITS_META,
   WAREHOUSE_CAPACITIES,
   WAREHOUSE_UPGRADE_TABLE,
+  WORLD_CENTER_X,
+  WORLD_CENTER_Y,
+  WORLD_MAX_X,
+  WORLD_MAX_Y,
+  WORLD_MIN_X,
+  WORLD_MIN_Y,
   createInitialMarketOffers,
+  createWildernessTileAt,
   generateInitialWorldMap,
+  getDeterministicTerrainAt,
   isLegacyPlateauMonthlyRewards,
 } from '../data/gameData';
 import {
@@ -45,6 +53,7 @@ import {
   FinancialLogEntry,
   GameState,
   GameUiThemeConfig,
+  HealingQueueItem,
   MaritimeState,
   MarketOffer,
   MarketResourceId,
@@ -55,6 +64,7 @@ import {
   PlacedBuilding,
   PlayerRegistration,
   ResourceBundle,
+  RtsPreferences,
   SpecializationId,
   SpeedUpTierId,
   SupportTicket,
@@ -65,7 +75,27 @@ import {
   UiMenuLayoutMode,
   UiVisualPresetId,
   UnitType,
+  WorldTile,
 } from '../types/game';
+
+export interface ServerWorldPlayerSnapshot {
+  accountId: string;
+  commanderName: string;
+  cityName: string;
+  x: number;
+  y: number;
+  hqLevel: number;
+  points: number;
+  protectedUntil?: number;
+  lootStock?: ResourceBundle;
+}
+
+export interface ServerWorldResourceSiteSnapshot {
+  id: string;
+  mockLootStock: ResourceBundle;
+  maxLootStock?: ResourceBundle;
+  lastReplenishAt?: number;
+}
 
 const STORAGE_KEY = 'empire_gdd_v2_save_state';
 const ADMIN_BACKUP_STORAGE_KEY = 'enginora_founder_backups_v1';
@@ -178,6 +208,13 @@ export const DEFAULT_UNITS: Record<UnitType, number> = {
   tank: 0,
   aircraft: 0,
   scout: 0,
+};
+
+export const DEFAULT_RTS_PREFERENCES: RtsPreferences = {
+  quality: 'medium',
+  showDamageNumbers: false,
+  formation: 'line',
+  stance: 'aggressive',
 };
 
 export const DEFAULT_REGISTRATION: PlayerRegistration = {
@@ -317,8 +354,9 @@ export function createInitialState(commanderName = 'القائد سيف'): GameS
     accountId: 'ENG-10482',
     commanderName,
     cityName: 'عاصمة التاج',
-    cityCoords: { x: 412, y: 288 },
-    cityTerrain: 'plains',
+    cityCoords: { x: WORLD_CENTER_X, y: WORLD_CENTER_Y },
+    cityCoordsAssigned: false,
+    cityTerrain: getDeterministicTerrainAt(WORLD_CENTER_X, WORLD_CENTER_Y),
     createdAt: now,
     lastTickAt: now,
     protectionEndsAt: now + PROTECTION_DURATION_MS,
@@ -391,6 +429,9 @@ export function createInitialState(commanderName = 'القائد سيف'): GameS
     researchQueue: [],
     units: { ...DEFAULT_UNITS },
     trainingQueue: [],
+    woundedUnits: { ...DEFAULT_UNITS },
+    healingQueue: [],
+    rtsPreferences: { ...DEFAULT_RTS_PREFERENCES },
     marches: [],
     speedUpCards: { ...DEFAULT_SPEEDUP_CARDS },
     questClaims: {},
@@ -589,6 +630,17 @@ export function hydrateLoadedState(
         ...DEFAULT_UNITS,
         ...(parsed.units ?? {}),
       },
+      woundedUnits: {
+        ...DEFAULT_UNITS,
+        ...(parsed.woundedUnits ?? {}),
+      },
+      healingQueue: Array.isArray(parsed.healingQueue)
+        ? parsed.healingQueue
+        : [],
+      rtsPreferences: {
+        ...DEFAULT_RTS_PREFERENCES,
+        ...(parsed.rtsPreferences ?? {}),
+      },
       speedUpCards: migratedCards,
       coopQuestClaims: { ...(parsed.coopQuestClaims ?? {}) },
       botConfig: {
@@ -691,6 +743,16 @@ export function hydrateLoadedState(
             ...parsed.registration,
           }
         : { ...DEFAULT_REGISTRATION },
+      worldMap: normalizeWorldMapTiles(
+        Array.isArray(parsed.worldMap) ? parsed.worldMap : base.worldMap,
+        parsed.cityCoords ?? base.cityCoords,
+        parsed.cityName ?? base.cityName,
+        parsed.commanderName ?? base.commanderName,
+        Math.max(1, (parsed.buildings ?? base.buildings).find((b) => b.type === 'hq')?.level ?? 1),
+        120,
+        Math.max(parsed.protectionEndsAt ?? 0, parsed.shieldEndsAt ?? 0) || undefined,
+        now
+      ),
     };
 
   return advanceGameState(hydrated, now).state;
@@ -1293,7 +1355,19 @@ export function advanceGameState(
     researchQueue: prevState.researchQueue.map((r) => ({ ...r })),
     units: { ...DEFAULT_UNITS, ...(prevState.units ?? {}) },
     trainingQueue: prevState.trainingQueue.map((t) => ({ ...t })),
-    marches: prevState.marches.map((m) => ({ ...m, units: { ...DEFAULT_UNITS, ...m.units } })),
+    woundedUnits: { ...DEFAULT_UNITS, ...(prevState.woundedUnits ?? {}) },
+    healingQueue: Array.isArray(prevState.healingQueue)
+      ? prevState.healingQueue.map((h) => ({ ...h }))
+      : [],
+    rtsPreferences: {
+      ...DEFAULT_RTS_PREFERENCES,
+      ...(prevState.rtsPreferences ?? {}),
+    },
+    marches: prevState.marches.map((m) => ({
+      ...m,
+      units: { ...DEFAULT_UNITS, ...m.units },
+      path: Array.isArray(m.path) ? m.path.map((p) => ({ ...p })) : m.path,
+    })),
     reports: [...prevState.reports],
     questClaims: { ...prevState.questClaims },
     worldMap: prevState.worldMap.map((t) => ({ ...t })),
@@ -1521,13 +1595,54 @@ export function advanceGameState(
     }
   }
   state.trainingQueue = remainingTraining;
+  state = processHealingQueueInAdvance(state, now, completedEvents);
 
-  // Process marches (Recon, Resource Raids, Player Attacks)
+  // Replenish lootable resource buildings over time (up to maxLootStock)
+  const replenishRatePerMs = 0.12 / 3600000;
+  state.worldMap = state.worldMap.map((tile) => {
+    if (tile.kind !== 'strategic_site' || !tile.maxLootStock) return tile;
+    const prevAt = tile.lastReplenishAt ?? now;
+    const elapsed = Math.max(0, now - prevAt);
+    if (elapsed < 15000) return tile;
+    const cur = tile.mockLootStock ?? { wheat: 0, wood: 0, iron: 0 };
+    const max = tile.maxLootStock;
+    if (cur.wheat >= max.wheat && cur.wood >= max.wood && cur.iron >= max.iron) {
+      return tile.lastReplenishAt === now ? tile : { ...tile, lastReplenishAt: now };
+    }
+    const regenFrac = elapsed * replenishRatePerMs;
+    const nextWheat = Math.min(max.wheat, Math.round(cur.wheat + max.wheat * regenFrac));
+    const nextWood = Math.min(max.wood, Math.round(cur.wood + max.wood * regenFrac));
+    const nextIron = Math.min(max.iron, Math.round(cur.iron + max.iron * regenFrac));
+    if (nextWheat === cur.wheat && nextWood === cur.wood && nextIron === cur.iron) {
+      return tile;
+    }
+    return {
+      ...tile,
+      mockLootStock: { wheat: nextWheat, wood: nextWood, iron: nextIron },
+      lastReplenishAt: now,
+    };
+  });
+
+  // Process marches (Recon, Resource Raids, Player Attacks & Resource Building Looting)
   const remainingMarches: typeof state.marches = [];
   for (const march of state.marches) {
     if (march.phase === 'OUTBOUND' && now >= march.arrivalAt) {
       if (march.mission === 'resource_raid') {
         const loot = march.loot ?? { wheat: 110, wood: 95, iron: 80 };
+        const siteIdx = state.worldMap.findIndex((t) => t.id === march.targetTileId);
+        if (siteIdx >= 0 && state.worldMap[siteIdx].kind === 'strategic_site') {
+          const siteTile = state.worldMap[siteIdx];
+          const curStock = siteTile.mockLootStock ?? { wheat: 0, wood: 0, iron: 0 };
+          state.worldMap[siteIdx] = {
+            ...siteTile,
+            mockLootStock: {
+              wheat: Math.max(0, curStock.wheat - loot.wheat),
+              wood: Math.max(0, curStock.wood - loot.wood),
+              iron: Math.max(0, curStock.iron - loot.iron),
+            },
+            lastReplenishAt: march.arrivalAt,
+          };
+        }
         state.reports.unshift({
           id: `rep-raid-${march.id}`,
           category: 'bot',
@@ -1561,17 +1676,29 @@ export function advanceGameState(
           (march.units.tank ?? 0) * UNITS_META.tank.carry +
           (march.units.aircraft ?? 0) * UNITS_META.aircraft.carry;
 
+        const isResourceBuilding = tile?.kind === 'strategic_site';
         const targetStock = tile?.mockLootStock ?? { wheat: 400, wood: 350, iron: 280 };
-        // Up to 50% of exposed excess resources per attack (§37)
-        const maxPool = Math.floor(
-          (targetStock.wheat + targetStock.wood + targetStock.iron) * 0.5
-        );
-        const takeRatio = maxPool > 0 ? Math.min(1, carryCap / maxPool) : 0;
-        const loot: ResourceBundle = {
-          wheat: Math.round(targetStock.wheat * 0.5 * takeRatio),
-          wood: Math.round(targetStock.wood * 0.5 * takeRatio),
-          iron: Math.round(targetStock.iron * 0.5 * takeRatio),
-        };
+        let loot: ResourceBundle;
+
+        if (isResourceBuilding) {
+          const totalAvail = targetStock.wheat + targetStock.wood + targetStock.iron;
+          const takeRatio = totalAvail > 0 ? Math.min(1, carryCap / totalAvail) : 0;
+          loot = {
+            wheat: Math.min(targetStock.wheat, Math.round(targetStock.wheat * takeRatio)),
+            wood: Math.min(targetStock.wood, Math.round(targetStock.wood * takeRatio)),
+            iron: Math.min(targetStock.iron, Math.round(targetStock.iron * takeRatio)),
+          };
+        } else {
+          const maxPool = Math.floor(
+            (targetStock.wheat + targetStock.wood + targetStock.iron) * 0.5
+          );
+          const takeRatio = maxPool > 0 ? Math.min(1, carryCap / maxPool) : 0;
+          loot = {
+            wheat: Math.round(targetStock.wheat * 0.5 * takeRatio),
+            wood: Math.round(targetStock.wood * 0.5 * takeRatio),
+            iron: Math.round(targetStock.iron * 0.5 * takeRatio),
+          };
+        }
 
         if (tile && tileIdx >= 0) {
           state.worldMap[tileIdx] = {
@@ -1581,22 +1708,33 @@ export function advanceGameState(
               wood: Math.max(0, targetStock.wood - loot.wood),
               iron: Math.max(0, targetStock.iron - loot.iron),
             },
+            ...(isResourceBuilding ? { lastReplenishAt: march.arrivalAt } : {}),
           };
         }
 
         state.reports.unshift({
           id: `rep-atk-${march.id}`,
           category: 'military',
-          title: `تقرير هجوم عسكري على ${march.targetName}`,
-          summary: `اكتملت العملية بنهب ${loot.wheat} قمح · ${loot.wood} خشب · ${loot.iron} حديد (بحد أقصى 50% من الموارد المكشوفة).`,
+          title: isResourceBuilding
+            ? `تقرير نهب مبنى موارد: ${march.targetName}`
+            : `تقرير هجوم عسكري على ${march.targetName}`,
+          summary: isResourceBuilding
+            ? `اكتملت العملية بنهب ${loot.wheat} قمح · ${loot.wood} خشب · ${loot.iron} حديد من مبنى الموارد.`
+            : `اكتملت العملية بنهب ${loot.wheat} قمح · ${loot.wood} خشب · ${loot.iron} حديد (بحد أقصى 50% من الموارد المكشوفة).`,
           details: [
             `القوات المشاركة: ${march.units.infantry} مشاة · ${march.units.tank} دبابات · ${march.units.aircraft} طيران`,
-            'ملاحظة: إذا تجاوزت موارد مدينتك السعة المحمية للمخزن فيُعرّض الفائض لنفس قاعدة النهب.',
+            isResourceBuilding
+              ? 'ملاحظة: الهجوم على مباني الموارد في الخريطة لا يُلغي درع الحماية الخاص بمدينتك.'
+              : 'ملاحظة: إذا تجاوزت موارد مدينتك السعة المحمية للمخزن فيُعرّض الفائض لنفس قاعدة النهب.',
           ],
           createdAt: march.arrivalAt,
           read: false,
         });
-        completedEvents.push(`اكتمل الهجوم على ${march.targetName}`);
+        completedEvents.push(
+          isResourceBuilding
+            ? `تم نهب الموارد من ${march.targetName}`
+            : `اكتمل الهجوم على ${march.targetName}`
+        );
 
         if (now >= march.returnAt) {
           state.resources = addResources(state.resources, loot);
@@ -1612,7 +1750,8 @@ export function advanceGameState(
       // Recon report with §40 reveal formula: 20% base + 10%/level up to 70%
       const revealPct = getReconRevealPct(state);
       const tileIdx = state.worldMap.findIndex((t) => t.id === march.targetTileId);
-      const tile = tileIdx >= 0 ? state.worldMap[tileIdx] : null;
+      const tile =
+        tileIdx >= 0 ? state.worldMap[tileIdx] : resolveWorldTile(state, march.targetTileId);
       let reconSummary = `تم استطلاع القطاع بنجاح (نسبة الكشف: ${revealPct}%).`;
       const details: string[] = [
         `الإحداثيات: (${march.targetCoords.x} | ${march.targetCoords.y})`,
@@ -1633,16 +1772,22 @@ export function advanceGameState(
           );
           details.push(isProt ? 'حالة الحماية: محمية (يمنع الهجوم)' : 'حالة الحماية: غير محمية');
         } else if (tile.kind === 'strategic_site') {
-          reconSummary = `استطلاع ${tile.name} (${tile.siteCategory}) — نسبة كشف ${revealPct}%.`;
-          details.push('ملاحظة: الاستكشاف يكشف المعلومات فقط ولا يمنح الملكية تلقائيًا.');
+          const estStock = tile.mockLootStock ?? { wheat: 0, wood: 0, iron: 0 };
+          reconSummary = `استطلاع ${tile.name} (${tile.siteCategory}) — المخزون المتاح: ${estStock.wheat} قمح · ${estStock.wood} خشب · ${estStock.iron} حديد.`;
+          details.push('يمكن مهاجمة هذا المبنى لنهب موارده دون إلغاء درع حماية مدينتك.');
         } else {
           reconSummary = `مسح جغرافي لقطاع ${tile.name} (كشف ${revealPct}%).`;
         }
-        state.worldMap[tileIdx] = {
+        const updatedTile = {
           ...tile,
           scouted: true,
           lastScoutInfo: reconSummary,
         };
+        if (tileIdx >= 0) {
+          state.worldMap[tileIdx] = updatedTile;
+        } else {
+          state.worldMap.push(updatedTile);
+        }
       }
 
       state.reports.unshift({
@@ -2497,6 +2642,19 @@ export function startTrainUnits(
   };
 }
 
+export function resolveWorldTile(state: GameState, tileId: string): WorldTile | null {
+  const found = state.worldMap.find((t) => t.id === tileId);
+  if (found) return found;
+  const match = tileId.match(/^tile-(\d+)-(\d+)$/);
+  if (!match) return null;
+  const x = Number(match[1]);
+  const y = Number(match[2]);
+  if (x < WORLD_MIN_X || x > WORLD_MAX_X || y < WORLD_MIN_Y || y > WORLD_MAX_Y) {
+    return null;
+  }
+  return createWildernessTileAt(x, y);
+}
+
 export function dispatchReconMarch(
   state: GameState,
   tileId: string,
@@ -2509,7 +2667,7 @@ export function dispatchReconMarch(
   if (state.units.scout < scoutCount) {
     return { state, error: 'عدد كشافة الاستطلاع المتاح غير كافٍ.' };
   }
-  const tile = state.worldMap.find((t) => t.id === tileId);
+  const tile = resolveWorldTile(state, tileId);
   if (!tile || tile.kind === 'player_city') {
     return { state, error: 'الهدف غير صالح للاستطلاع.' };
   }
@@ -2565,14 +2723,21 @@ export function dispatchPlayerAttack(
   }
 
   const tile = state.worldMap.find((t) => t.id === tileId);
-  if (!tile || tile.kind !== 'npc_city') {
-    return { state, shieldCancelled: false, error: 'اختر مدينة منافسة غير محمية للهجوم.' };
+  if (!tile || (tile.kind !== 'npc_city' && tile.kind !== 'strategic_site')) {
+    return { state, shieldCancelled: false, error: 'اختر مدينة منافسة أو مبنى موارد للهجوم.' };
   }
-  if (tile.protectedUntil && tile.protectedUntil > now) {
+  if (tile.kind === 'npc_city' && tile.protectedUntil && tile.protectedUntil > now) {
     return { state, shieldCancelled: false, error: 'هذه المدينة محمية بدرع حماية ولا يمكن مهاجمتها.' };
   }
+  if (tile.kind === 'strategic_site') {
+    const stock = tile.mockLootStock ?? { wheat: 0, wood: 0, iron: 0 };
+    if (stock.wheat + stock.wood + stock.iron <= 0) {
+      return { state, shieldCancelled: false, error: 'مخزون الموارد في هذا المبنى فارغ حاليًا.' };
+    }
+  }
 
-  const shieldWasActive = isShieldActive(state, now);
+  // §17: Shield is ONLY cancelled when attacking another player's city, NOT resource buildings
+  const shieldWasActive = tile.kind === 'npc_city' && isShieldActive(state, now);
   const dist = Math.hypot(tile.x - state.cityCoords.x, tile.y - state.cityCoords.y);
   const minSpeed = Math.min(
     inf > 0 ? UNITS_META.infantry.speed : 99,
@@ -2584,9 +2749,9 @@ export function dispatchPlayerAttack(
 
   const nextState: GameState = {
     ...state,
-    // §17: Attacking immediately cancels player's shield with NO refund
+    // §17: Attacking another city immediately cancels player's shield with NO refund
     protectionEndsAt: shieldWasActive ? 0 : state.protectionEndsAt,
-    shieldEndsAt: null,
+    shieldEndsAt: shieldWasActive ? null : state.shieldEndsAt,
     units: {
       ...state.units,
       infantry: state.units.infantry - inf,
@@ -4179,15 +4344,23 @@ export function dispatchSmartBotResourceRaid(
   const availableTanks = Math.floor(state.units.tank * (1 - reserveRatio));
   const availableScouts = Math.floor(state.units.scout * (1 - reserveRatio));
 
-  const resourceTargets = state.worldMap.filter(
-    (t) => t.kind === 'strategic_site' || t.kind === 'wilderness'
-  );
+  const resourceTargets = state.worldMap
+    .filter((t) => t.kind === 'strategic_site')
+    .filter((t) => {
+      const s = t.mockLootStock ?? { wheat: 0, wood: 0, iron: 0 };
+      return s.wheat + s.wood + s.iron > 0;
+    })
+    .sort(
+      (a, b) =>
+        Math.hypot(a.x - state.cityCoords.x, a.y - state.cityCoords.y) -
+        Math.hypot(b.x - state.cityCoords.x, b.y - state.cityCoords.y)
+    );
   const target =
     resourceTargets.find((t) => t.siteCategory === 'مورد استراتيجي') ??
     resourceTargets[0];
 
   if (!target) {
-    return { state, error: 'لا توجد حقول موارد متاحة في هذا القطاع.' };
+    return { state, error: 'لا توجد مباني موارد متاحة بمخزون حالي في هذا القطاع.' };
   }
 
   const sendingUnits =
@@ -4220,10 +4393,13 @@ export function dispatchSmartBotResourceRaid(
     sendingUnits.infantry * UNITS_META.infantry.carry +
     sendingUnits.tank * UNITS_META.tank.carry +
     60;
+  const targetStock = target.mockLootStock ?? { wheat: 400, wood: 350, iron: 280 };
+  const availTotal = targetStock.wheat + targetStock.wood + targetStock.iron;
+  const takeRatio = availTotal > 0 ? Math.min(1, carryPower / availTotal) : 0;
   const loot: ResourceBundle = {
-    wheat: Math.round(carryPower * 0.45),
-    wood: Math.round(carryPower * 0.35),
-    iron: Math.round(carryPower * 0.3),
+    wheat: Math.min(targetStock.wheat, Math.round(targetStock.wheat * takeRatio)),
+    wood: Math.min(targetStock.wood, Math.round(targetStock.wood * takeRatio)),
+    iron: Math.min(targetStock.iron, Math.round(targetStock.iron * takeRatio)),
   };
 
   const summary = `حملة حقول موارد إلى ${target.name} (${sendingUnits.infantry} مشاة · ${sendingUnits.tank} دبابات · ${sendingUnits.scout} كشاف)`;
@@ -4449,4 +4625,336 @@ export function submitPlayerRegistration(
       paymentOrders: [regOrder, ...cleanedOrders],
     },
   };
+}
+
+export function normalizeWorldMapTiles(
+  existingWorldMap: WorldTile[],
+  cityCoords: { x: number; y: number },
+  cityName: string,
+  commanderName: string,
+  hqLevel: number,
+  points: number,
+  protectedUntil: number | undefined,
+  now: number
+): WorldTile[] {
+  const existingById = new Map<string, WorldTile>();
+  for (const t of existingWorldMap) {
+    existingById.set(t.id, t);
+  }
+
+  const canonical = generateInitialWorldMap(now, {
+    playerCoords: cityCoords,
+    cityName,
+    commanderName,
+  });
+
+  const merged: WorldTile[] = canonical.map((tile) => {
+    if (tile.kind === 'player_city') {
+      return {
+        ...tile,
+        hqLevel,
+        points,
+        protectedUntil,
+      };
+    }
+    const prev = existingById.get(tile.id);
+    if (!prev || prev.kind !== 'strategic_site') return tile;
+    return {
+      ...tile,
+      scouted: prev.scouted,
+      lastScoutInfo: prev.lastScoutInfo,
+      mockLootStock: prev.mockLootStock ?? tile.mockLootStock,
+      lastReplenishAt: prev.lastReplenishAt ?? tile.lastReplenishAt,
+    };
+  });
+
+  const mergedIds = new Set(merged.map((t) => t.id));
+  for (const t of existingWorldMap) {
+    if (mergedIds.has(t.id)) continue;
+    if (t.kind === 'npc_city' && t.isRealPlayer) {
+      merged.push(t);
+      mergedIds.add(t.id);
+    } else if (t.kind === 'wilderness' && t.scouted) {
+      merged.push(t);
+      mergedIds.add(t.id);
+    }
+  }
+
+  return merged;
+}
+
+export function syncServerPlayersIntoWorldMap(
+  state: GameState,
+  serverPlayers: ServerWorldPlayerSnapshot[],
+  resourceSites?: ServerWorldResourceSiteSnapshot[],
+  now: number = Date.now()
+): GameState {
+  const selfServer = serverPlayers.find((p) => p.accountId === state.accountId);
+  const nextCoords = selfServer ? { x: selfServer.x, y: selfServer.y } : state.cityCoords;
+  const nextTerrain = getDeterministicTerrainAt(nextCoords.x, nextCoords.y);
+
+  const scoutByAccount = new Map<string, { scouted?: boolean; lastScoutInfo?: string }>();
+  const existingSiteMap = new Map<string, WorldTile>();
+  const scoutedWilderness: WorldTile[] = [];
+
+  for (const t of state.worldMap) {
+    if (t.kind === 'npc_city' && t.ownerAccountId) {
+      scoutByAccount.set(t.ownerAccountId, {
+        scouted: t.scouted,
+        lastScoutInfo: t.lastScoutInfo,
+      });
+    } else if (t.kind === 'strategic_site') {
+      existingSiteMap.set(t.id, t);
+    } else if (t.kind === 'wilderness' && t.scouted) {
+      scoutedWilderness.push(t);
+    }
+  }
+
+  const hqLevel = Math.max(1, getMainBuildingLevel(state));
+  const points =
+    state.buildings.reduce((s, b) => s + b.level * 15, 0) +
+    Math.floor((state.units.infantry + state.units.tank * 3 + state.units.aircraft * 4) / 2);
+  const activeShieldEnd = Math.max(state.protectionEndsAt ?? 0, state.shieldEndsAt ?? 0);
+
+  const baseTiles = generateInitialWorldMap(now, {
+    playerCoords: nextCoords,
+    cityName: state.cityName,
+    commanderName: state.commanderName,
+  });
+
+  const serverSiteOverride = new Map<string, ServerWorldResourceSiteSnapshot>();
+  for (const s of resourceSites ?? []) {
+    serverSiteOverride.set(s.id, s);
+  }
+
+  const occupiedByCities = new Set<string>([`${nextCoords.x},${nextCoords.y}`]);
+  const realPlayerTiles: WorldTile[] = [];
+
+  for (const p of serverPlayers) {
+    if (p.accountId === state.accountId) continue;
+    occupiedByCities.add(`${p.x},${p.y}`);
+    const prevScout = scoutByAccount.get(p.accountId);
+    realPlayerTiles.push({
+      id: `tile-${p.x}-${p.y}`,
+      x: p.x,
+      y: p.y,
+      terrain: getDeterministicTerrainAt(p.x, p.y),
+      kind: 'npc_city',
+      name: p.cityName || 'مدينة قائد',
+      ownerName: p.commanderName,
+      ownerAccountId: p.accountId,
+      isRealPlayer: true,
+      hqLevel: p.hqLevel,
+      points: p.points,
+      protectedUntil: p.protectedUntil,
+      scouted: prevScout?.scouted ?? false,
+      lastScoutInfo: prevScout?.lastScoutInfo,
+      mockLootStock: p.lootStock ?? { wheat: 300, wood: 300, iron: 300 },
+    });
+  }
+
+  const nextWorldMap: WorldTile[] = [];
+  for (const t of baseTiles) {
+    if (t.kind === 'player_city') {
+      nextWorldMap.push({
+        ...t,
+        hqLevel,
+        points,
+        protectedUntil: activeShieldEnd > now ? activeShieldEnd : undefined,
+      });
+      continue;
+    }
+    if (occupiedByCities.has(`${t.x},${t.y}`)) continue;
+    const prev = existingSiteMap.get(t.id);
+    const srvSite = serverSiteOverride.get(t.id);
+    nextWorldMap.push({
+      ...t,
+      scouted: prev?.scouted ?? t.scouted,
+      lastScoutInfo: prev?.lastScoutInfo,
+      mockLootStock: srvSite?.mockLootStock ?? prev?.mockLootStock ?? t.mockLootStock,
+      maxLootStock: srvSite?.maxLootStock ?? t.maxLootStock,
+      lastReplenishAt: srvSite?.lastReplenishAt ?? prev?.lastReplenishAt ?? t.lastReplenishAt,
+    });
+  }
+
+  for (const rt of realPlayerTiles) {
+    nextWorldMap.push(rt);
+  }
+  for (const wt of scoutedWilderness) {
+    if (!occupiedByCities.has(`${wt.x},${wt.y}`)) {
+      nextWorldMap.push(wt);
+    }
+  }
+
+  return {
+    ...state,
+    cityCoords: nextCoords,
+    cityCoordsAssigned: selfServer ? true : state.cityCoordsAssigned,
+    cityTerrain: nextTerrain,
+    worldMap: nextWorldMap,
+  };
+}
+
+export function getHospitalCapacity(state: GameState): number {
+  const lv = state.buildings.find((b) => b.type === 'hospital')?.level ?? 0;
+  if (lv <= 0) return 0;
+  return HOSPITAL_UPGRADE_TABLE.find((h) => h.level === lv)?.capacity ?? 500;
+}
+
+export function getTotalWoundedUnits(state: GameState): number {
+  const w = state.woundedUnits;
+  if (!w) return 0;
+  return (w.infantry ?? 0) + (w.tank ?? 0) + (w.aircraft ?? 0) + (w.scout ?? 0);
+}
+
+export function getUnitHealCost(unitType: UnitType, count: number): ResourceBundle {
+  const base = UNITS_META[unitType].cost;
+  const safeCount = Math.max(1, Math.floor(count));
+  return {
+    wheat: Math.max(1, Math.ceil(base.wheat * 0.35)) * safeCount,
+    wood: Math.max(1, Math.ceil(base.wood * 0.35)) * safeCount,
+    iron: Math.max(1, Math.ceil(base.iron * 0.35)) * safeCount,
+  };
+}
+
+export function getUnitHealTimeSec(state: GameState, unitType: UnitType): number {
+  const hospLv = Math.max(1, state.buildings.find((b) => b.type === 'hospital')?.level ?? 1);
+  const baseSec = UNITS_META[unitType].trainTimeSec;
+  return Math.max(4, Math.round(baseSec * 0.4 * Math.pow(0.9, hospLv - 1)));
+}
+
+export function startHealUnits(
+  state: GameState,
+  unitType: UnitType,
+  count: number,
+  now: number
+): { state: GameState; error?: string } {
+  const safeCount = Math.floor(count);
+  if (safeCount <= 0) {
+    return { state, error: 'حدد عددًا صحيحًا من الجرحى للعلاج.' };
+  }
+  const hospLv = state.buildings.find((b) => b.type === 'hospital')?.level ?? 0;
+  if (hospLv < 1) {
+    return { state, error: 'يجب بناء المستشفى الحديث أولًا لعلاج الجرحى.' };
+  }
+  const wounded = { ...DEFAULT_UNITS, ...(state.woundedUnits ?? {}) };
+  if ((wounded[unitType] ?? 0) < safeCount) {
+    return { state, error: 'عدد الجرحى المطلوب علاجه يتجاوز المتوفر في المستشفى.' };
+  }
+
+  const cost = getUnitHealCost(unitType, safeCount);
+  if (
+    state.resources.wheat < cost.wheat ||
+    state.resources.wood < cost.wood ||
+    state.resources.iron < cost.iron
+  ) {
+    return { state, error: 'الموارد غير كافية لعلاج هذه الوحدات.' };
+  }
+
+  const perUnitDurationSec = getUnitHealTimeSec(state, unitType);
+  const queue = state.healingQueue ?? [];
+  const lastEnd = queue.length > 0 ? Math.max(...queue.map((q) => q.endsAt)) : now;
+
+  const job: HealingQueueItem = {
+    id: `hq-${unitType}-${now}`,
+    unitType,
+    count: safeCount,
+    completedCount: 0,
+    perUnitDurationSec,
+    startedAt: lastEnd,
+    nextUnitEndsAt: lastEnd + perUnitDurationSec * 1000,
+    endsAt: lastEnd + perUnitDurationSec * safeCount * 1000,
+    cost,
+  };
+
+  return {
+    state: {
+      ...state,
+      resources: {
+        wheat: Math.max(0, state.resources.wheat - cost.wheat),
+        wood: Math.max(0, state.resources.wood - cost.wood),
+        iron: Math.max(0, state.resources.iron - cost.iron),
+      },
+      woundedUnits: {
+        ...wounded,
+        [unitType]: wounded[unitType] - safeCount,
+      },
+      healingQueue: [...queue, job],
+    },
+  };
+}
+
+function processHealingQueueInAdvance(
+  state: GameState,
+  now: number,
+  completedEvents: string[]
+): GameState {
+  const queue = state.healingQueue ?? [];
+  if (queue.length === 0) return state;
+
+  const nextUnits = { ...state.units };
+  const remaining: HealingQueueItem[] = [];
+
+  for (const job of queue) {
+    const unitMs = job.perUnitDurationSec * 1000;
+    const elapsedSinceStart = Math.max(0, now - job.startedAt);
+    const totalCompleted = Math.min(job.count, Math.floor(elapsedSinceStart / unitMs));
+    const newlyCompleted = totalCompleted - job.completedCount;
+    if (newlyCompleted > 0) {
+      nextUnits[job.unitType] = (nextUnits[job.unitType] ?? 0) + newlyCompleted;
+    }
+    if (totalCompleted < job.count) {
+      remaining.push({
+        ...job,
+        completedCount: totalCompleted,
+        nextUnitEndsAt: job.startedAt + (totalCompleted + 1) * unitMs,
+      });
+    } else {
+      completedEvents.push(`تم شفاء ${job.count} ${UNITS_META[job.unitType].name} وعودتهم للخدمة`);
+    }
+  }
+
+  return {
+    ...state,
+    units: nextUnits,
+    healingQueue: remaining,
+  };
+}
+
+export function applySpeedUpToHealing(
+  state: GameState,
+  queueId: string,
+  tierId: SpeedUpTierId,
+  now: number
+): { state: GameState; completedEvents: string[]; error?: string } {
+  const count = state.speedUpCards[tierId] ?? 0;
+  if (count <= 0) {
+    return { state, completedEvents: [], error: 'لا تملك رصيدًا من بطاقة التسريع هذه.' };
+  }
+  const queue = state.healingQueue ?? [];
+  const job = queue.find((q) => q.id === queueId);
+  if (!job) {
+    return { state, completedEvents: [], error: 'عملية العلاج لم تعد نشطة.' };
+  }
+
+  const reduceMs = SPEEDUP_CARDS_META[tierId].seconds * 1000;
+  const updatedState: GameState = {
+    ...state,
+    speedUpCards: {
+      ...state.speedUpCards,
+      [tierId]: count - 1,
+    },
+    healingQueue: queue.map((q) =>
+      q.id === queueId
+        ? {
+            ...q,
+            startedAt: q.startedAt - reduceMs,
+            nextUnitEndsAt: Math.max(now, q.nextUnitEndsAt - reduceMs),
+            endsAt: Math.max(now, q.endsAt - reduceMs),
+          }
+        : q
+    ),
+  };
+  const adv = advanceGameState(updatedState, now);
+  return { state: adv.state, completedEvents: adv.completedEvents };
 }
