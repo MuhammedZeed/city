@@ -19,6 +19,7 @@ import {
   BuildingType,
   GameState,
   TERRAIN_LABELS,
+  TerrainType,
   UNITS_META,
   WORLD_MAX_X,
   WORLD_MAX_Y,
@@ -28,13 +29,19 @@ import {
   createWildernessTileAt,
   formatDuration,
   formatNumber,
+  getDeterministicTerrainAt,
   getMainBuildingLevel,
   getReconRevealPct,
   isShieldActive,
   resolveApiBaseUrl,
   resolveGameGraphicUrl,
 } from '@enginora/shared';
-import { useTransparentBuildingSprites } from '../utils/spriteProcessor';
+import {
+  WorldPropKey,
+  useSeamlessUprightTerrain,
+  useTransparentBuildingSprites,
+  useWorldMapProps,
+} from '../utils/spriteProcessor';
 
 interface WorldMapViewProps {
   state: GameState;
@@ -80,6 +87,58 @@ function siteSpriteType(cat?: WorldTile['siteCategory']): BuildingType {
   }
 }
 
+function renderRealisticBiomeProp(
+  terrain: TerrainType,
+  hash: number,
+  worldProps: Partial<Record<WorldPropKey, string>>
+) {
+  const variant = Math.abs(hash) % 100;
+  if (variant >= 32) return null;
+
+  const dx = ((hash >> 3) % 15) - 7;
+  const dy = ((hash >> 7) % 9) - 4;
+  const scale = 0.85 + ((hash >> 11) % 3) * 0.11;
+
+  let propKey: WorldPropKey = 'plains_grove';
+  let baseSize = 72;
+  if (terrain === 'forest') {
+    propKey = variant % 3 === 0 ? 'plains_grove' : 'pine_cluster';
+    baseSize = 78;
+  } else if (terrain === 'mountains') {
+    propKey = 'mountain_crag';
+    baseSize = 76;
+  } else if (terrain === 'desert') {
+    propKey = 'desert_oasis';
+    baseSize = 82;
+  } else if (terrain === 'coast') {
+    propKey = 'coastal_rocks';
+    baseSize = 72;
+  } else {
+    propKey = variant % 4 === 0 ? 'pine_cluster' : 'plains_grove';
+    baseSize = 68;
+  }
+
+  const spriteSrc = worldProps[propKey];
+  if (!spriteSrc) return null;
+
+  const w = Math.round(baseSize * scale);
+  const h = Math.round(baseSize * scale);
+
+  return (
+    <g transform={`translate(${dx}, ${dy})`} pointerEvents="none">
+      <ellipse cx="2" cy="8" rx={w * 0.34} ry={h * 0.14} fill="url(#softContactShadow)" />
+      <image
+        href={spriteSrc}
+        x={-w / 2}
+        y={-h + 18}
+        width={w}
+        height={h}
+        preserveAspectRatio="xMidYMax meet"
+      />
+    </g>
+  );
+}
+
 export const WorldMapView: React.FC<WorldMapViewProps> = ({
   state,
   now,
@@ -87,12 +146,14 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
   onDispatchAttack,
 }) => {
   const sprites = useTransparentBuildingSprites(state.adminConfig);
+  const worldProps = useWorldMapProps();
   const worldTerrainBgSrc = resolveGameGraphicUrl(
     'world_map_terrain',
     WORLD_TERRAIN_BG,
     state.adminConfig,
     resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
   );
+  const seamlessTerrainSrc = useSeamlessUprightTerrain(worldTerrainBgSrc);
 
   const initialTile =
     state.worldMap.find((t) => t.kind === 'strategic_site') ??
@@ -580,46 +641,20 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
           preserveAspectRatio="xMidYMid slice"
         >
           <defs>
+            {/* 100% Upright seamless terrain pattern (zero vertical/horizontal mirror flips) */}
             <pattern
               id="seamlessWorldTerrain"
               patternUnits="userSpaceOnUse"
-              width="2560"
-              height="1440"
+              width="1280"
+              height="720"
             >
               <image
-                href={worldTerrainBgSrc}
+                href={seamlessTerrainSrc}
                 x="0"
                 y="0"
                 width="1280"
                 height="720"
                 preserveAspectRatio="none"
-              />
-              <image
-                href={worldTerrainBgSrc}
-                x="0"
-                y="0"
-                width="1280"
-                height="720"
-                preserveAspectRatio="none"
-                transform="translate(2560, 0) scale(-1, 1)"
-              />
-              <image
-                href={worldTerrainBgSrc}
-                x="0"
-                y="0"
-                width="1280"
-                height="720"
-                preserveAspectRatio="none"
-                transform="translate(0, 1440) scale(1, -1)"
-              />
-              <image
-                href={worldTerrainBgSrc}
-                x="0"
-                y="0"
-                width="1280"
-                height="720"
-                preserveAspectRatio="none"
-                transform="translate(2560, 1440) scale(-1, -1)"
               />
             </pattern>
             <radialGradient id="shieldDomeGrad" cx="46%" cy="34%" r="58%">
@@ -628,14 +663,14 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
               <stop offset="100%" stopColor="#1D4ED8" stopOpacity="0.68" />
             </radialGradient>
             <radialGradient id="softContactShadow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#09110A" stopOpacity="0.5" />
+              <stop offset="0%" stopColor="#09110A" stopOpacity="0.52" />
               <stop offset="72%" stopColor="#09110A" stopOpacity="0.22" />
               <stop offset="100%" stopColor="#09110A" stopOpacity="0" />
             </radialGradient>
           </defs>
 
           <g ref={cameraGroupRef} transform={`translate(${initialCam.x}, ${initialCam.y}) scale(1)`}>
-            {/* 1. Infinite Borderless Seamless Terrain Surface */}
+            {/* 1. Infinite Borderless Upright Terrain Surface */}
             <rect
               x="-32000"
               y="-32000"
@@ -644,10 +679,12 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
               fill="url(#seamlessWorldTerrain)"
             />
 
-            {/* 2. Viewport-Culled Interactive Wilderness Sectors */}
+            {/* 2. Viewport-Culled Interactive Wilderness Sectors + Upright Biome Landmarks */}
             {visibleWildernessSectors.map((sec) => {
               const isSelected = selectedTileId === sec.id;
               const isHovered = hoveredTileId === sec.id;
+              const terrain = getDeterministicTerrainAt(sec.x, sec.y);
+              const sectorHash = (sec.x * 73856093) ^ (sec.y * 19349663);
 
               return (
                 <g
@@ -675,20 +712,21 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                     points="0,-36 60,0 0,36 -60,0"
                     fill={
                       isSelected
-                        ? 'rgba(245, 158, 11, 0.16)'
+                        ? 'rgba(245, 158, 11, 0.14)'
                         : isHovered
-                          ? 'rgba(56, 189, 248, 0.14)'
+                          ? 'rgba(56, 189, 248, 0.10)'
                           : 'transparent'
                     }
                     stroke={
                       isSelected
                         ? '#F59E0B'
                         : isHovered
-                          ? 'rgba(253, 230, 138, 0.78)'
-                          : 'rgba(186, 230, 253, 0.08)'
+                          ? 'rgba(253, 230, 138, 0.72)'
+                          : 'transparent'
                     }
-                    strokeWidth={isSelected ? 2.2 : isHovered ? 1.4 : 0.75}
+                    strokeWidth={isSelected ? 2 : isHovered ? 1.3 : 0}
                   />
+                  {renderRealisticBiomeProp(terrain, sectorHash, worldProps)}
                 </g>
               );
             })}
@@ -806,6 +844,14 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
               const lootTotal = tile.mockLootStock
                 ? tile.mockLootStock.wheat + tile.mockLootStock.wood + tile.mockLootStock.iron
                 : 0;
+              const maxLootRef = tile.maxLootStock
+                ? tile.maxLootStock.wheat + tile.maxLootStock.wood + tile.maxLootStock.iron
+                : lootTotal;
+              const lootRatio = maxLootRef > 0 ? Math.max(0, Math.min(1, lootTotal / maxLootRef)) : 0;
+              const shortCityLabel =
+                displayCityName.length > 14
+                  ? `${displayCityName.slice(0, 13)}…`
+                  : displayCityName;
 
               return (
                 <g
@@ -831,61 +877,72 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                 >
                   {/* Soft Ground Ambient Shadow */}
                   <ellipse
-                    cx="0"
-                    cy="8"
-                    rx={isCity ? 66 : 44}
-                    ry={isCity ? 32 : 21}
+                    cx="2"
+                    cy="9"
+                    rx={isCity ? 68 : 46}
+                    ry={isCity ? 33 : 22}
                     fill="url(#softContactShadow)"
                   />
 
-                  {/* Isometric Base Plinth */}
+                  {/* Crisp Isometric Selection Ring */}
+                  {isSelected && (
+                    <polygon
+                      points={isCity ? '0,-39 72,0 0,39 -72,0' : '0,-27 52,0 0,27 -52,0'}
+                      fill="rgba(251, 191, 36, 0.14)"
+                      stroke="#FBBF24"
+                      strokeWidth="2.4"
+                      strokeDasharray="6 4"
+                    />
+                  )}
+
+                  {/* Photorealistic Isometric Military Base Pad / Quarry Footprint */}
                   {isCity ? (
-                    <g>
-                      <polygon points="0,32 60,0 60,8 0,40" fill="#1E293B" />
-                      <polygon points="0,32 -60,0 -60,8 0,40" fill="#334155" />
+                    worldProps.city_pad ? (
+                      <image
+                        href={worldProps.city_pad}
+                        x="-78"
+                        y="-40"
+                        width="156"
+                        height="96"
+                        preserveAspectRatio="xMidYMid meet"
+                      />
+                    ) : (
                       <polygon
                         points="0,-32 60,0 0,32 -60,0"
-                        fill="#64748B"
-                        stroke={isPlayer ? '#F59E0B' : isSelected ? '#FDE68A' : '#3B82F6'}
-                        strokeWidth={isPlayer || isSelected ? 2.4 : 1.5}
+                        fill="rgba(55, 65, 81, 0.72)"
+                        stroke={isPlayer ? '#F59E0B' : '#475569'}
+                        strokeWidth="1.4"
                       />
-                      <polygon
-                        points="0,-25 47,0 0,25 -47,0"
-                        fill="#334155"
-                        stroke="rgba(226, 232, 240, 0.22)"
-                        strokeWidth="1"
-                      />
-                      <circle cx="0" cy="-30" r="2.6" fill={isPlayer ? '#FDE68A' : '#93C5FD'} />
-                      <circle cx="56" cy="0" r="2.6" fill={isPlayer ? '#FDE68A' : '#93C5FD'} />
-                      <circle cx="0" cy="30" r="2.6" fill={isPlayer ? '#FDE68A' : '#93C5FD'} />
-                      <circle cx="-56" cy="0" r="2.6" fill={isPlayer ? '#FDE68A' : '#93C5FD'} />
-                    </g>
-                  ) : (
-                    <g>
-                      <polygon points="0,21 42,0 42,6 0,27" fill="#1E293B" />
-                      <polygon points="0,21 -42,0 -42,6 0,27" fill="#334155" />
-                      <polygon
-                        points="0,-21 42,0 0,21 -42,0"
-                        fill="#475569"
-                        stroke={isSelected ? '#FDE68A' : lootTotal > 0 ? '#10B981' : '#F59E0B'}
-                        strokeWidth={isSelected ? 2.2 : 1.4}
-                      />
-                      <polygon
-                        points="0,-15 30,0 0,15 -30,0"
-                        fill="#334155"
-                        opacity="0.7"
-                      />
-                    </g>
-                  )}
+                    )
+                  ) : spriteKey === 'iron_mine' && worldProps.quarry_pad ? (
+                    <image
+                      href={worldProps.quarry_pad}
+                      x="-52"
+                      y="-40"
+                      width="104"
+                      height="76"
+                      preserveAspectRatio="xMidYMid meet"
+                    />
+                  ) : worldProps.city_pad ? (
+                    <image
+                      href={worldProps.city_pad}
+                      x="-52"
+                      y="-26"
+                      width="104"
+                      height="64"
+                      preserveAspectRatio="xMidYMid meet"
+                      opacity="0.92"
+                    />
+                  ) : null}
 
                   {/* Left & Right Compound Buildings */}
                   {isCity && flankLeftUrl && (
                     <image
                       href={flankLeftUrl}
-                      x="-52"
-                      y="-42"
-                      width="46"
-                      height="46"
+                      x="-48"
+                      y="-38"
+                      width="42"
+                      height="42"
                       preserveAspectRatio="xMidYMax meet"
                     />
                   )}
@@ -893,9 +950,9 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                     <image
                       href={flankRightUrl}
                       x="6"
-                      y="-42"
-                      width="46"
-                      height="46"
+                      y="-38"
+                      width="42"
+                      height="42"
                       preserveAspectRatio="xMidYMax meet"
                     />
                   )}
@@ -904,10 +961,10 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                   {spriteUrl ? (
                     <image
                       href={spriteUrl}
-                      x={isCity ? -54 : -42}
-                      y={isCity ? -92 : -68}
-                      width={isCity ? 108 : 84}
-                      height={isCity ? 108 : 84}
+                      x={isCity ? -48 : -38}
+                      y={isCity ? -86 : -64}
+                      width={isCity ? 96 : 76}
+                      height={isCity ? 96 : 76}
                       preserveAspectRatio="xMidYMax meet"
                     />
                   ) : (
@@ -919,24 +976,56 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                     />
                   )}
 
-                  {/* Shield Dome */}
+                  {/* Player City Beacon Crest */}
+                  {isPlayer && (
+                    <g transform="translate(0, -92)" pointerEvents="none">
+                      <rect
+                        x="-26"
+                        y="-9"
+                        width="52"
+                        height="15"
+                        rx="4"
+                        fill="#B45309"
+                        stroke="#FDE68A"
+                        strokeWidth="1.2"
+                      />
+                      <text
+                        x="0"
+                        y="1.5"
+                        textAnchor="middle"
+                        fill="#FEF3C7"
+                        fontSize="8"
+                        fontFamily="Cairo, sans-serif"
+                        fontWeight="800"
+                      >
+                        ★ مدينتك
+                      </text>
+                    </g>
+                  )}
+
+                  {/* Realistic Tactical Energy Shield Perimeter */}
                   {isProtected && (
                     <g pointerEvents="none">
                       <ellipse
                         cx="0"
-                        cy="-20"
+                        cy="6"
                         rx="64"
-                        ry="52"
+                        ry="32"
+                        fill="rgba(56, 189, 248, 0.08)"
+                        stroke="#38BDF8"
+                        strokeWidth="1.4"
+                        strokeDasharray="6 4"
+                        opacity="0.88"
+                      />
+                      <ellipse
+                        cx="0"
+                        cy="-18"
+                        rx="62"
+                        ry="48"
                         fill="url(#shieldDomeGrad)"
                         stroke="#BAE6FD"
-                        strokeWidth="1.8"
-                      />
-                      <path
-                        d="M -46,-35 Q 0,-66 46,-35"
-                        fill="none"
-                        stroke="#F0F9FF"
-                        strokeWidth="1.5"
-                        opacity="0.82"
+                        strokeWidth="1"
+                        opacity="0.28"
                       />
                     </g>
                   )}
@@ -945,30 +1034,30 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                   {isCity ? (
                     <g transform="translate(0, 36)" pointerEvents="none">
                       <rect
-                        x="-68"
+                        x="-74"
                         y="-10"
-                        width="136"
+                        width="148"
                         height="20"
                         rx="4"
                         fill="#090F1E"
-                        fillOpacity="0.93"
+                        fillOpacity="0.94"
                         stroke={isPlayer ? '#F59E0B' : '#3B82F6'}
                         strokeWidth="1.2"
                       />
                       <text
-                        x="-8"
+                        x="-9"
                         y="3.2"
                         textAnchor="middle"
                         fill={isPlayer ? '#FDE68A' : '#E2E8F0'}
-                        fontSize="9.5"
+                        fontSize="9.2"
                         fontFamily="Cairo, sans-serif"
                         fontWeight="700"
                       >
-                        {displayCityName}
+                        {shortCityLabel}
                         {displayOwner ? ` · ${displayOwner}` : ''}
                       </text>
 
-                      <g transform="translate(59, 0)">
+                      <g transform="translate(65, 0)">
                         <polygon
                           points="0,-13 13,0 0,13 -13,0"
                           fill={isPlayer ? '#B45309' : '#1D4ED8'}
@@ -989,29 +1078,57 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                       </g>
                     </g>
                   ) : (
-                    <g transform="translate(0, 26)" pointerEvents="none">
+                    <g transform="translate(0, 27)" pointerEvents="none">
                       <rect
-                        x="-62"
-                        y="-9"
-                        width="124"
-                        height="17"
-                        rx="3"
+                        x="-68"
+                        y="-10"
+                        width="136"
+                        height="21"
+                        rx="4"
                         fill="#090F1E"
-                        fillOpacity="0.92"
+                        fillOpacity="0.93"
                         stroke={lootTotal > 0 ? '#10B981' : '#F59E0B'}
                         strokeWidth="1"
                       />
                       <text
-                        x="0"
-                        y="2.5"
+                        x="-6"
+                        y="1.5"
                         textAnchor="middle"
                         fill={lootTotal > 0 ? '#6EE7B7' : '#FCD34D'}
-                        fontSize="8.5"
+                        fontSize="8.3"
                         fontFamily="Cairo, sans-serif"
                         fontWeight="700"
                       >
                         {tile.name} · {formatNumber(lootTotal)}
                       </text>
+                      <rect x="-56" y="5.5" width="96" height="2.6" rx="1.3" fill="#1E293B" />
+                      <rect
+                        x="-56"
+                        y="5.5"
+                        width={Math.max(4, Math.round(96 * lootRatio))}
+                        height="2.6"
+                        rx="1.3"
+                        fill={lootTotal > 0 ? '#10B981' : '#F59E0B'}
+                      />
+                      <g transform="translate(60, 0)">
+                        <polygon
+                          points="0,-10 10,0 0,10 -10,0"
+                          fill={lootTotal > 0 ? '#047857' : '#92400E'}
+                          stroke="#A7F3D0"
+                          strokeWidth="1.1"
+                        />
+                        <text
+                          x="0"
+                          y="3"
+                          textAnchor="middle"
+                          fill="#FFFFFF"
+                          fontSize="8"
+                          fontFamily="IBM Plex Mono, monospace"
+                          fontWeight="700"
+                        >
+                          {tile.resourceLevel ?? 1}
+                        </text>
+                      </g>
                     </g>
                   )}
                 </g>
@@ -1053,6 +1170,41 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             mobileInspectorOpen ? 'block' : 'hidden'
           } lg:block p-4 sm:p-5 overflow-y-auto space-y-4`}
         >
+          {/* Mobile Coordinate Quick-Jump */}
+          <div className="lg:hidden flex items-center gap-2 p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+            <Compass className="w-4 h-4 text-amber-400 shrink-0" />
+            <input
+              type="number"
+              aria-label="إحداثي X"
+              min={WORLD_MIN_X}
+              max={WORLD_MAX_X}
+              value={jumpX}
+              onChange={(e) => setJumpX(e.target.value)}
+              className="w-16 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-base font-num text-center text-slate-100"
+            />
+            <input
+              type="number"
+              aria-label="إحداثي Y"
+              min={WORLD_MIN_Y}
+              max={WORLD_MAX_Y}
+              value={jumpY}
+              onChange={(e) => setJumpY(e.target.value)}
+              className="w-16 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-base font-num text-center text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                focusCameraOnSector(
+                  Number(jumpX) || state.cityCoords.x,
+                  Number(jumpY) || state.cityCoords.y,
+                  Math.max(0.85, targetCamRef.current.zoom)
+                )
+              }
+              className="flex-1 min-h-[36px] px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-bold transition-colors"
+            >
+              انتقال
+            </button>
+          </div>
           <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-800">
             <div>
               <div className="text-xs text-amber-400 font-semibold flex items-center gap-1.5">
