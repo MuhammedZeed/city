@@ -9,12 +9,16 @@ import {
   X,
 } from "lucide-react";
 import {
-  PanelHeader,
   TICKET_STATUS_LABELS,
   formatKsaDateTime,
   GameState,
   TicketAttachment,
 } from "@enginora/shared";
+import {
+  CommandButton,
+  CommandStatusTag,
+  PanelHeader,
+} from "./PanelPrimitives";
 
 async function readTicketImages(
   files: FileList | null
@@ -113,30 +117,32 @@ export const SupportView: React.FC<{
   };
 
   return (
-    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#070D1B] bg-[radial-gradient(ellipse_at_top_right,rgba(56,189,248,0.12),transparent_48%),radial-gradient(ellipse_at_bottom_left,rgba(29,78,216,0.12),transparent_45%)]">
+    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#060D1A]">
       <div className="max-w-6xl mx-auto space-y-5 pb-8">
         <PanelHeader
           icon={LifeBuoy}
           title="الدعم الفني والتذاكر"
           subtitle={`معرّف حسابك: ${state.accountId} — ارفع تذكرة جديدة مع صور توضيحية وتابع حالة الرد مباشرة.`}
           rightSlot={
-            <button
-              type="button"
+            <CommandButton
+              variant={showNewForm ? 'secondary' : 'primary'}
+              size="sm"
+              icon={MessageSquarePlus}
               onClick={() => setShowNewForm((v) => !v)}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1.5"
             >
-              <MessageSquarePlus className="w-4 h-4" />
-              <span>{showNewForm ? 'عرض التذاكر الحالية' : 'فتح تذكرة دعم جديدة'}</span>
-            </button>
+              {showNewForm ? 'عرض التذاكر الحالية' : 'فتح تذكرة دعم جديدة'}
+            </CommandButton>
           }
         />
 
         {showNewForm && (
           <form
             onSubmit={handleNewSubmit}
-            className="glass-panel p-5 rounded-2xl space-y-3.5 text-xs"
+            className="eci-surface-elevated p-5 rounded-lg border border-slate-700/80 space-y-3.5 text-xs"
           >
-            <h3 className="text-sm font-bold text-amber-300">إنشاء تذكرة دعم فني جديدة</h3>
+            <h3 className="text-sm font-bold text-amber-300 pb-2 border-b border-slate-800/80">
+              إنشاء تذكرة دعم فني جديدة
+            </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-300 mb-1.5">عنوان التذكرة</label>
@@ -146,7 +152,7 @@ export const SupportView: React.FC<{
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="مثال: استفسار عن إيصال شحن أو مشكلة في السوق"
-                  className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-700 text-slate-100"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700 text-slate-100"
                 />
               </div>
               <div>
@@ -154,7 +160,7 @@ export const SupportView: React.FC<{
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-700 text-slate-100"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700 text-slate-100"
                 >
                   <option value="المدفوعات والشحن">المدفوعات والشحن</option>
                   <option value="سوق التجارة">سوق التجارة</option>
@@ -173,12 +179,12 @@ export const SupportView: React.FC<{
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 placeholder="اشرح التفاصيل بوضوح ليتمكن فريق الدعم من مساعدتك سريعًا..."
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-950/85 border border-slate-700 text-slate-100 leading-relaxed"
+                className="w-full px-3 py-2.5 rounded-md bg-[#050B16] border border-slate-700 text-slate-100 leading-relaxed"
               />
             </div>
 
             <div className="space-y-2">
-              <label className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-200 cursor-pointer font-semibold">
+              <label className="inline-flex items-center gap-2 min-h-[38px] px-3.5 py-2 rounded-md bg-[#0C172B] hover:bg-[#13223D] border border-slate-700 text-sky-200 cursor-pointer font-semibold">
                 <Upload className="w-4 h-4 text-sky-300" />
                 <span>إرفاق صور (PNG / JPG / WEBP حتى 2MB للصورة)</span>
                 <input
@@ -202,7 +208,7 @@ export const SupportView: React.FC<{
                   {newAttachments.map((att) => (
                     <div
                       key={att.id}
-                      className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-700"
+                      className="relative w-16 h-16 rounded-md overflow-hidden border border-slate-700"
                     >
                       <img
                         src={att.dataUrl}
@@ -215,20 +221,16 @@ export const SupportView: React.FC<{
               )}
             </div>
 
-            <button
-              type="submit"
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white font-bold flex items-center gap-2"
-            >
-              <Send className="w-4 h-4" />
-              <span>إرسال التذكرة</span>
-            </button>
+            <CommandButton type="submit" variant="primary" size="md" icon={Send}>
+              إرسال التذكرة
+            </CommandButton>
           </form>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
+        <div className="eci-surface rounded-lg border border-slate-800/90 grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-800/85 overflow-hidden text-xs">
           {/* Ticket List */}
-          <div className="glass-panel rounded-2xl overflow-hidden divide-y divide-slate-800/70 h-fit">
-            <div className="px-4 py-3 border-b border-slate-700/45 font-bold text-slate-100">
+          <div className="divide-y divide-slate-800/80">
+            <div className="px-4 py-3 border-b border-slate-800/85 font-bold text-slate-100 bg-[#081224]">
               تذاكرك ({state.supportTickets.length})
             </div>
             {state.supportTickets.length === 0 ? (
@@ -243,21 +245,21 @@ export const SupportView: React.FC<{
                   onClick={() => handleSelectTicket(t.id)}
                   className={`w-full p-3.5 text-right transition-colors space-y-1.5 ${
                     selectedTicket?.id === t.id
-                      ? 'bg-blue-950/45'
-                      : 'hover:bg-slate-800/40'
+                      ? 'bg-[#10203D] border-r-[3px] border-r-amber-400'
+                      : 'hover:bg-slate-900/40'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-num font-bold text-amber-300">{t.id}</span>
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-sky-300 font-bold">
+                    <CommandStatusTag tone="royal">
                       {TICKET_STATUS_LABELS[t.status]}
-                    </span>
+                    </CommandStatusTag>
                   </div>
                   <div className="font-bold text-slate-100 truncate">{t.subject}</div>
                   <div className="text-[11px] text-slate-400 flex items-center justify-between">
                     <span>{t.category}</span>
                     {t.unreadByPlayer && (
-                      <span className="text-amber-300 font-bold">رد جديد</span>
+                      <CommandStatusTag tone="gold">رد جديد</CommandStatusTag>
                     )}
                   </div>
                 </button>
@@ -266,14 +268,14 @@ export const SupportView: React.FC<{
           </div>
 
           {/* Conversation Thread */}
-          <div className="lg:col-span-2 glass-panel p-4 sm:p-5 rounded-2xl space-y-4">
+          <div className="lg:col-span-2 p-4 sm:p-5 space-y-4">
             {!selectedTicket ? (
               <div className="py-10 text-center text-slate-400">
                 اختر تذكرة من القائمة لعرض المحادثة.
               </div>
             ) : (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-700/50">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/85">
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-num font-bold text-amber-300">
@@ -287,19 +289,19 @@ export const SupportView: React.FC<{
                       {selectedTicket.category} · آخر تحديث: {formatKsaDateTime(selectedTicket.updatedAt)}
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/45 text-sky-200 font-bold">
+                  <CommandStatusTag tone="royal">
                     {TICKET_STATUS_LABELS[selectedTicket.status]}
-                  </span>
+                  </CommandStatusTag>
                 </div>
 
                 <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
                   {selectedTicket.messages.map((msg) => (
                     <div
                       key={msg.id}
-                      className={`p-3.5 rounded-xl border space-y-2 ${
+                      className={`p-3.5 rounded-md border space-y-2 ${
                         msg.senderRole === 'support'
-                          ? 'bg-blue-950/35 border-sky-500/40'
-                          : 'bg-slate-900/90 border-slate-700/60'
+                          ? 'bg-[#0C1D3A] border-sky-500/35 border-r-[3px] border-r-sky-400'
+                          : 'eci-surface-inset border-slate-800'
                       }`}
                     >
                       <div className="flex items-center justify-between text-[11px]">
@@ -326,7 +328,7 @@ export const SupportView: React.FC<{
                               key={att.id}
                               type="button"
                               onClick={() => setPreviewImg(att.dataUrl)}
-                              className="group relative w-20 h-20 rounded-xl overflow-hidden border border-slate-600 hover:border-amber-400"
+                              className="group relative w-20 h-20 rounded-md overflow-hidden border border-slate-600 hover:border-amber-400"
                             >
                               <img
                                 src={att.dataUrl}
@@ -347,17 +349,17 @@ export const SupportView: React.FC<{
                 {selectedTicket.status !== 'closed' && (
                   <form
                     onSubmit={handleReplySubmit}
-                    className="pt-3 border-t border-slate-700/50 space-y-2.5"
+                    className="pt-3 border-t border-slate-800/85 space-y-2.5"
                   >
                     <textarea
                       rows={2}
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
                       placeholder="اكتب ردك هنا..."
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-700 text-slate-100"
+                      className="w-full px-3 py-2 rounded-md bg-[#050B16] border border-slate-700 text-slate-100"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-sky-200 flex items-center gap-1.5 cursor-pointer">
+                      <label className="min-h-[38px] px-3 py-1.5 rounded-md bg-[#0C172B] hover:bg-[#13223D] border border-slate-700 text-sky-200 flex items-center gap-1.5 cursor-pointer">
                         <ImageIcon className="w-4 h-4" />
                         <span>إرفاق صورة ({replyAttachments.length})</span>
                         <input
@@ -375,13 +377,9 @@ export const SupportView: React.FC<{
                           className="hidden"
                         />
                       </label>
-                      <button
-                        type="submit"
-                        className="min-h-[40px] px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white font-bold flex items-center gap-1.5"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>إرسال الرد</span>
-                      </button>
+                      <CommandButton type="submit" variant="primary" size="sm" icon={Send}>
+                        إرسال الرد
+                      </CommandButton>
                     </div>
                   </form>
                 )}
@@ -400,14 +398,14 @@ export const SupportView: React.FC<{
               <button
                 type="button"
                 onClick={() => setPreviewImg(null)}
-                className="absolute -top-3 -left-3 w-9 h-9 rounded-full bg-slate-900 border border-slate-600 text-white flex items-center justify-center"
+                className="absolute -top-3 -left-3 w-9 h-9 rounded-md bg-[#0C172B] border border-slate-600 text-white flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
               <img
                 src={previewImg}
                 alt="مرفق التذكرة"
-                className="max-h-[82dvh] rounded-xl border border-slate-700"
+                className="max-h-[82dvh] rounded-md border border-slate-700"
               />
             </div>
           </div>

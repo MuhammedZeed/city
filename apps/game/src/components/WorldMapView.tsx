@@ -2,8 +2,6 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Binoculars,
-  ChevronDown,
-  ChevronUp,
   Compass,
   Maximize2,
   MapPin,
@@ -12,6 +10,7 @@ import {
   Sparkles,
   Swords,
   Users,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -36,6 +35,13 @@ import {
   resolveApiBaseUrl,
   resolveGameGraphicUrl,
 } from '@enginora/shared';
+import {
+  CommandButton,
+  CommandDivider,
+  CommandGroup,
+  CommandMetricRow,
+  CommandStatusTag,
+} from './PanelPrimitives';
 import {
   WorldPropKey,
   useSeamlessUprightTerrain,
@@ -174,7 +180,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
   });
   const [jumpX, setJumpX] = useState<string>(String(state.cityCoords.x));
   const [jumpY, setJumpY] = useState<string>(String(state.cityCoords.y));
-  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
 
   const playerOrigin = useMemo(
     () => sectorToPos(state.cityCoords.x, state.cityCoords.y),
@@ -536,37 +542,37 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
         className="relative flex-1 min-h-0 overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing bg-[#2A4C1F]"
       >
         {/* Top Right Title & Live Server Stats Overlay */}
-        <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 pointer-events-none px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-[#090F1E]/88 backdrop-blur-md border border-amber-500/35 shadow-lg space-y-1">
+        <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 pointer-events-none px-3 py-1.5 rounded bg-[#060D1A]/92 eci-hairline border space-y-0.5">
           <div className="text-xs sm:text-sm font-bold text-amber-300">
             خريطة العالم المفتوحة
           </div>
-          <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-200">
-            <span className="inline-flex items-center gap-1 font-num text-emerald-300">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-200">
+            <span className="inline-flex items-center gap-1 font-num text-[#4ADE80]">
               <Users className="w-3.5 h-3.5" />
-              <span>المدن الحقيقية: {realCitiesCount} / 150</span>
+              <span>المدن: {realCitiesCount}/150</span>
             </span>
-            <span className="text-slate-500">·</span>
+            <span className="text-slate-600">·</span>
             <span className="inline-flex items-center gap-1 font-num text-amber-200">
               <PackageOpen className="w-3.5 h-3.5" />
-              <span>مباني الموارد: {resourceSitesCount}</span>
+              <span>الموارد: {resourceSitesCount}</span>
             </span>
           </div>
         </div>
 
-        {/* Selected Sector Readout + Coordinate Quick-Jump (Top-Left on Desktop) */}
+        {/* Selected Sector Readout + Coordinate Quick-Jump + Inspector Toggle (Top-Left) */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
-          className="hidden lg:flex absolute top-3 left-3 z-20 items-center gap-2 px-3 py-1.5 rounded-xl bg-[#090F1E]/90 backdrop-blur-md border border-slate-700/90 text-xs text-slate-200 shadow-lg"
+          className="hidden lg:flex absolute top-3 left-3 z-20 items-center gap-2 px-2.5 py-1.5 rounded bg-[#060D1A]/94 eci-hairline border text-xs text-slate-200"
         >
           <Compass className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span className="font-num font-bold text-amber-300">
-            X: {selectedTile.x} | Y: {selectedTile.y}
+            {selectedTile.x} | {selectedTile.y}
           </span>
-          <span className="text-slate-400 max-w-[140px] truncate">
-            · {selectedTile.kind === 'player_city' ? state.cityName : selectedTile.name}
+          <span className="text-slate-400 max-w-[130px] truncate">
+            {selectedTile.kind === 'player_city' ? state.cityName : selectedTile.name}
           </span>
-          <span className="text-slate-600">|</span>
+          <span className="eci-divider-v h-4" />
           <input
             type="number"
             aria-label="إحداثي X"
@@ -574,7 +580,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             max={WORLD_MAX_X}
             value={jumpX}
             onChange={(e) => setJumpX(e.target.value)}
-            className="w-14 px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-center text-slate-100"
+            className="w-14 px-1.5 py-0.5 rounded bg-[#070E1C] border border-slate-700 text-xs font-num text-center text-slate-100"
           />
           <input
             type="number"
@@ -583,10 +589,11 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             max={WORLD_MAX_Y}
             value={jumpY}
             onChange={(e) => setJumpY(e.target.value)}
-            className="w-14 px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-center text-slate-100"
+            className="w-14 px-1.5 py-0.5 rounded bg-[#070E1C] border border-slate-700 text-xs font-num text-center text-slate-100"
           />
-          <button
-            type="button"
+          <CommandButton
+            variant="secondary"
+            size="xs"
             onClick={() =>
               focusCameraOnSector(
                 Number(jumpX) || state.cityCoords.x,
@@ -594,24 +601,31 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                 Math.max(0.85, targetCamRef.current.zoom)
               )
             }
-            className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-bold transition-colors"
           >
             انتقال
-          </button>
+          </CommandButton>
+          <span className="eci-divider-v h-4" />
+          <CommandButton
+            variant={inspectorOpen ? 'primary' : 'secondary'}
+            size="xs"
+            onClick={() => setInspectorOpen((v) => !v)}
+          >
+            {inspectorOpen ? 'إخفاء اللوحة' : 'أوامر القطاع'}
+          </CommandButton>
         </div>
 
-        {/* Camera Zoom & Center Controls */}
+        {/* Camera Zoom & Center Controls + Mobile Inspector Trigger */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
-          className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#090F1E]/90 backdrop-blur-md border border-slate-700/90 shadow-lg"
+          className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded bg-[#060D1A]/94 eci-hairline border"
         >
           <button
             type="button"
             title="تكبير"
             aria-label="تكبير"
             onClick={() => stepZoom(0.16)}
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300"
           >
             <ZoomIn className="w-4 h-4" />
           </button>
@@ -620,18 +634,30 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             title="تصغير"
             aria-label="تصغير"
             onClick={() => stepZoom(-0.16)}
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
+          <span className="eci-divider-v h-4" />
           <button
             type="button"
             onClick={() => focusCameraOnSector(state.cityCoords.x, state.cityCoords.y, 1.0)}
-            className="min-h-[40px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-slate-800 text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap"
+            className="min-h-[36px] flex items-center gap-1.5 px-2.5 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap"
           >
-            <Maximize2 className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">توسيط على مدينتي</span>
-            <span className="sm:hidden">مدينتي</span>
+            <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+            <span>مدينتي</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setInspectorOpen((v) => !v)}
+            className={`lg:hidden min-h-[36px] flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-bold whitespace-nowrap ${
+              inspectorOpen
+                ? 'bg-[#1D4ED8] text-white'
+                : 'bg-[#0F1D35] text-amber-300 border border-amber-500/40'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5 shrink-0" />
+            <span>القطاع</span>
           </button>
         </div>
 
@@ -697,9 +723,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                       setSelectedWildernessFallback(createWildernessTileAt(sec.x, sec.y));
                       setJumpX(String(sec.x));
                       setJumpY(String(sec.y));
-                      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-                        setMobileInspectorOpen(true);
-                      }
+                      setInspectorOpen(true);
                     }
                   }}
                   onMouseEnter={() => setHoveredTileId(sec.id)}
@@ -864,9 +888,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                       setSelectedWildernessFallback(null);
                       setJumpX(String(tile.x));
                       setJumpY(String(tile.y));
-                      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-                        setMobileInspectorOpen(true);
-                      }
+                      setInspectorOpen(true);
                     }
                   }}
                   onMouseEnter={() => setHoveredTileId(tile.id)}
@@ -1138,418 +1160,399 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
         </svg>
       </div>
 
-      {/* Sector Inspector Drawer */}
-      <aside className="w-full lg:w-[360px] shrink-0 bg-[#0B1222]/98 backdrop-blur-xl border-t lg:border-t-0 lg:border-r border-slate-800 flex flex-col max-h-[56dvh] lg:max-h-full">
-        {/* Mobile Toggle Bar */}
-        <button
-          type="button"
-          onClick={() => setMobileInspectorOpen((v) => !v)}
-          className="lg:hidden min-h-[44px] w-full px-4 py-2 flex items-center justify-between gap-2 bg-slate-900/90 border-b border-slate-800 text-right"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Compass className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="text-xs font-bold text-slate-100 truncate">
-              {selectedTile.kind === 'player_city' ? state.cityName : selectedTile.name}
-            </span>
-            <span className="text-[11px] font-num text-amber-300 shrink-0">
-              ({selectedTile.x} | {selectedTile.y})
-            </span>
-          </div>
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300 shrink-0">
-            <span>{mobileInspectorOpen ? 'إخفاء التفاصيل' : 'تفاصيل وعمليات'}</span>
-            {mobileInspectorOpen ? (
-              <ChevronDown className="w-4 h-4" />
-            ) : (
-              <ChevronUp className="w-4 h-4" />
-            )}
-          </span>
-        </button>
-
-        <div
-          className={`${
-            mobileInspectorOpen ? 'block' : 'hidden'
-          } lg:block p-4 sm:p-5 overflow-y-auto space-y-4`}
-        >
-          {/* Mobile Coordinate Quick-Jump */}
-          <div className="lg:hidden flex items-center gap-2 p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
-            <Compass className="w-4 h-4 text-amber-400 shrink-0" />
-            <input
-              type="number"
-              aria-label="إحداثي X"
-              min={WORLD_MIN_X}
-              max={WORLD_MAX_X}
-              value={jumpX}
-              onChange={(e) => setJumpX(e.target.value)}
-              className="w-16 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-base font-num text-center text-slate-100"
-            />
-            <input
-              type="number"
-              aria-label="إحداثي Y"
-              min={WORLD_MIN_Y}
-              max={WORLD_MAX_Y}
-              value={jumpY}
-              onChange={(e) => setJumpY(e.target.value)}
-              className="w-16 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-base font-num text-center text-slate-100"
-            />
-            <button
-              type="button"
-              onClick={() =>
-                focusCameraOnSector(
-                  Number(jumpX) || state.cityCoords.x,
-                  Number(jumpY) || state.cityCoords.y,
-                  Math.max(0.85, targetCamRef.current.zoom)
-                )
-              }
-              className="flex-1 min-h-[36px] px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-bold transition-colors"
-            >
-              انتقال
-            </button>
-          </div>
-          <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-800">
-            <div>
-              <div className="text-xs text-amber-400 font-semibold flex items-center gap-1.5">
-                <Compass className="w-3.5 h-3.5" />
-                <span>
+      {/* Contextual Sector Inspector Drawer (Opens only on selection or manual toggle) */}
+      {inspectorOpen && (
+        <aside className="w-full lg:w-[355px] shrink-0 eci-surface-elevated border-t lg:border-t-0 lg:border-r border-slate-800 flex flex-col max-h-[54dvh] lg:max-h-full z-20">
+          <div className="flex items-center justify-between px-4 py-3 eci-hairline-b shrink-0">
+            <div className="min-w-0">
+              <div className="text-[11px] text-amber-400 font-semibold flex items-center gap-1.5">
+                <Compass className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-num">
                   قطاع ({selectedTile.x} | {selectedTile.y})
                 </span>
               </div>
-              <h3 className="text-lg font-bold text-slate-100 mt-1">
+              <h3 className="text-sm font-bold text-slate-100 truncate mt-0.5">
                 {selectedTile.kind === 'player_city' ? state.cityName : selectedTile.name}
               </h3>
-              <p className="text-xs text-slate-400">
-                التضاريس: {TERRAIN_LABELS[selectedTile.terrain]}
-                {selectedTile.siteCategory ? ` · ${selectedTile.siteCategory}` : ''}
-              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(false)}
+              className="w-8 h-8 rounded flex items-center justify-center hover:bg-[#152542] text-slate-400 hover:text-slate-100 shrink-0"
+              aria-label="إغلاق لوحة القطاع"
+              title="إغلاق لوحة القطاع وتوسيع الخريطة"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          {(selectedTile.kind === 'npc_city' || selectedTile.kind === 'player_city') && (
-            <div className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-400">الحاكم</span>
-                <span className="font-bold text-slate-100">
-                  {selectedTile.kind === 'player_city'
-                    ? state.commanderName
-                    : selectedTile.ownerName}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">مستوى المبنى الرئيسي</span>
-                <span className="font-num font-bold text-sky-300">
-                  مستوى {selectedTile.kind === 'player_city' ? playerHq : selectedTile.hqLevel}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">نقاط المدينة</span>
-                <span className="font-num font-bold text-amber-300">
-                  {formatNumber(selectedTile.points ?? 0)}
-                </span>
-              </div>
-              <div className="flex justify-between items-center pt-1 border-t border-slate-800">
-                <span className="text-slate-400">حالة الحماية</span>
-                <span
-                  className={
+          <div className="p-4 overflow-y-auto space-y-4">
+            {/* Mobile Coordinate Quick-Jump */}
+            <div className="lg:hidden flex items-center gap-2 pb-3 eci-hairline-b">
+              <Compass className="w-4 h-4 text-amber-400 shrink-0" />
+              <input
+                type="number"
+                aria-label="إحداثي X"
+                min={WORLD_MIN_X}
+                max={WORLD_MAX_X}
+                value={jumpX}
+                onChange={(e) => setJumpX(e.target.value)}
+                className="w-16 px-2 py-1 rounded bg-[#070E1C] border border-slate-700 text-sm font-num text-center text-slate-100"
+              />
+              <input
+                type="number"
+                aria-label="إحداثي Y"
+                min={WORLD_MIN_Y}
+                max={WORLD_MAX_Y}
+                value={jumpY}
+                onChange={(e) => setJumpY(e.target.value)}
+                className="w-16 px-2 py-1 rounded bg-[#070E1C] border border-slate-700 text-sm font-num text-center text-slate-100"
+              />
+              <CommandButton
+                variant="secondary"
+                size="sm"
+                className="flex-1"
+                onClick={() =>
+                  focusCameraOnSector(
+                    Number(jumpX) || state.cityCoords.x,
+                    Number(jumpY) || state.cityCoords.y,
+                    Math.max(0.85, targetCamRef.current.zoom)
+                  )
+                }
+              >
+                انتقال
+              </CommandButton>
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>التضاريس: {TERRAIN_LABELS[selectedTile.terrain]}</span>
+              {selectedTile.siteCategory && (
+                <CommandStatusTag tone="royal">{selectedTile.siteCategory}</CommandStatusTag>
+              )}
+            </div>
+
+            {(selectedTile.kind === 'npc_city' || selectedTile.kind === 'player_city') && (
+              <CommandGroup title="بيانات المدينة" icon={Shield}>
+                <CommandMetricRow
+                  label="الحاكم"
+                  value={
+                    selectedTile.kind === 'player_city'
+                      ? state.commanderName
+                      : selectedTile.ownerName
+                  }
+                />
+                <CommandMetricRow
+                  label="المبنى الرئيسي"
+                  value={`مستوى ${selectedTile.kind === 'player_city' ? playerHq : selectedTile.hqLevel}`}
+                  valueTone="royal"
+                />
+                <CommandMetricRow
+                  label="نقاط المدينة"
+                  value={formatNumber(selectedTile.points ?? 0)}
+                  valueTone="gold"
+                />
+                <CommandMetricRow
+                  label="حالة الحماية"
+                  valueTone={
                     (selectedTile.kind === 'player_city'
                       ? playerHasShield
                       : isSelectedProtected)
-                      ? 'text-sky-300 font-semibold'
-                      : 'text-amber-300 font-semibold'
+                      ? 'royal'
+                      : 'gold'
                   }
-                >
-                  {selectedTile.kind === 'player_city'
-                    ? playerHasShield
-                      ? 'محمية'
-                      : 'غير محمية'
-                    : isSelectedProtected
-                      ? `محمية (${formatDuration((selectedTile.protectedUntil! - now) / 1000)})`
-                      : 'غير محمية'}
-                </span>
-              </div>
-            </div>
-          )}
+                  value={
+                    selectedTile.kind === 'player_city'
+                      ? playerHasShield
+                        ? 'محمية'
+                        : 'غير محمية'
+                      : isSelectedProtected
+                        ? `محمية (${formatDuration((selectedTile.protectedUntil! - now) / 1000)})`
+                        : 'غير محمية'
+                  }
+                />
+              </CommandGroup>
+            )}
 
-          {/* Resource Building Stored Stock + Attack & Loot Panel */}
-          {selectedTile.kind === 'strategic_site' && (
-            <div className="p-3.5 rounded-lg bg-emerald-950/20 border border-emerald-500/35 space-y-3 text-xs text-slate-200">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-bold text-emerald-300">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{selectedTile.siteCategory || 'مبنى موارد'}</span>
-                </span>
-                <span className="text-[11px] font-num px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30">
-                  مستوى {selectedTile.resourceLevel ?? 1}
-                </span>
-              </div>
+            {/* Resource Building Stored Stock + Attack & Loot Panel */}
+            {selectedTile.kind === 'strategic_site' && (
+              <CommandGroup
+                title={selectedTile.siteCategory || 'مبنى موارد'}
+                icon={Sparkles}
+                rightSlot={
+                  <CommandStatusTag tone="economy">
+                    مستوى {selectedTile.resourceLevel ?? 1}
+                  </CommandStatusTag>
+                }
+              >
+                <div className="space-y-3 text-xs text-slate-200">
+                  <div className="grid grid-cols-3 gap-0 eci-surface-inset rounded divide-x divide-x-reverse divide-slate-800 text-center py-2">
+                    <div className="px-2">
+                      <div className="text-[10px] text-slate-400">القمح</div>
+                      <div className="font-num font-bold text-amber-300 mt-0.5">
+                        {formatNumber(siteStock.wheat)}
+                      </div>
+                      <div className="text-[9px] text-slate-500 font-num">
+                        / {formatNumber(siteMaxStock.wheat)}
+                      </div>
+                    </div>
+                    <div className="px-2">
+                      <div className="text-[10px] text-slate-400">الخشب</div>
+                      <div className="font-num font-bold text-emerald-300 mt-0.5">
+                        {formatNumber(siteStock.wood)}
+                      </div>
+                      <div className="text-[9px] text-slate-500 font-num">
+                        / {formatNumber(siteMaxStock.wood)}
+                      </div>
+                    </div>
+                    <div className="px-2">
+                      <div className="text-[10px] text-slate-400">الحديد</div>
+                      <div className="font-num font-bold text-sky-300 mt-0.5">
+                        {formatNumber(siteStock.iron)}
+                      </div>
+                      <div className="text-[9px] text-slate-500 font-num">
+                        / {formatNumber(siteMaxStock.iron)}
+                      </div>
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="p-2 rounded bg-slate-950/90 border border-slate-800">
-                  <div className="text-[10px] text-slate-400">القمح</div>
-                  <div className="font-num font-bold text-amber-300 mt-0.5">
-                    {formatNumber(siteStock.wheat)}
-                  </div>
-                  <div className="text-[9px] text-slate-500 font-num">
-                    / {formatNumber(siteMaxStock.wheat)}
-                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-400">
+                    هاجم هذا الموقع بقواتك لنهب الموارد المتوفرة ونقلها إلى مدينتك. لا يُلغي هذا الهجوم درع حماية مدينتك.
+                  </p>
+
+                  {onDispatchAttack && (
+                    <div className="space-y-2.5 pt-2 eci-hairline-t">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-slate-200 flex items-center gap-1.5">
+                          <Swords className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>إرسال قوة للنهب</span>
+                        </span>
+                        <CommandButton
+                          variant="secondary"
+                          size="xs"
+                          onClick={() =>
+                            setAttackCounts({
+                              infantry: state.units.infantry ?? 0,
+                              tank: state.units.tank ?? 0,
+                              aircraft: state.units.aircraft ?? 0,
+                            })
+                          }
+                        >
+                          تحديد الكل
+                        </CommandButton>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['infantry', 'tank', 'aircraft'] as const).map((uType) => {
+                          const maxAvail = state.units[uType] ?? 0;
+                          return (
+                            <div key={uType} className="space-y-1">
+                              <label className="text-[10px] text-slate-400 block truncate">
+                                {UNITS_META[uType].name} ({maxAvail})
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={maxAvail}
+                                value={Math.min(attackCounts[uType], maxAvail)}
+                                onChange={(e) =>
+                                  setAttackCounts((prev) => ({
+                                    ...prev,
+                                    [uType]: Math.max(
+                                      0,
+                                      Math.min(maxAvail, Number(e.target.value) || 0)
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#070E1C] border border-slate-700 text-xs font-num text-slate-100 text-center"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <CommandMetricRow
+                        label="سعة الحمل المختارة"
+                        value={`${formatNumber(armyCarryCapacity)} / ${formatNumber(totalSiteLoot)} متاح`}
+                        valueTone="economy"
+                      />
+
+                      <CommandButton
+                        variant="economy"
+                        size="md"
+                        fullWidth
+                        icon={Swords}
+                        disabled={totalSelectedTroops <= 0 || totalSiteLoot <= 0}
+                        onClick={() =>
+                          onDispatchAttack(selectedTile.id, {
+                            infantry: selectedInf,
+                            tank: selectedTnk,
+                            aircraft: selectedAir,
+                          })
+                        }
+                      >
+                        {totalSiteLoot <= 0
+                          ? 'المخزون فارغ حاليًا (قيد التجدد)'
+                          : 'هجوم ونهب الموارد (يحفظ الدرع)'}
+                      </CommandButton>
+                    </div>
+                  )}
                 </div>
-                <div className="p-2 rounded bg-slate-950/90 border border-slate-800">
-                  <div className="text-[10px] text-slate-400">الخشب</div>
-                  <div className="font-num font-bold text-emerald-300 mt-0.5">
-                    {formatNumber(siteStock.wood)}
-                  </div>
-                  <div className="text-[9px] text-slate-500 font-num">
-                    / {formatNumber(siteMaxStock.wood)}
-                  </div>
-                </div>
-                <div className="p-2 rounded bg-slate-950/90 border border-slate-800">
-                  <div className="text-[10px] text-slate-400">الحديد</div>
-                  <div className="font-num font-bold text-sky-300 mt-0.5">
-                    {formatNumber(siteStock.iron)}
-                  </div>
-                  <div className="text-[9px] text-slate-500 font-num">
-                    / {formatNumber(siteMaxStock.iron)}
-                  </div>
-                </div>
-              </div>
+              </CommandGroup>
+            )}
 
-              <p className="text-[11px] leading-relaxed text-slate-400">
-                هاجم هذا المبنى بقواتك لنهب الموارد المتوفرة ونقلها إلى مدينتك. تتجدد الموارد تلقائيًا بمرور الوقت ولا يُلغي هذا الهجوم درع حماية مدينتك.
-              </p>
+            {selectedTile.scouted && selectedTile.lastScoutInfo && (
+              <CommandGroup title="آخر معلومات الاستطلاع" icon={Binoculars}>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {selectedTile.lastScoutInfo}
+                </p>
+              </CommandGroup>
+            )}
 
-              {onDispatchAttack && (
-                <div className="space-y-2.5 pt-2 border-t border-emerald-500/20">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                      <Swords className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>إرسال قوة لنهب الموارد</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAttackCounts({
-                          infantry: state.units.infantry ?? 0,
-                          tank: state.units.tank ?? 0,
-                          aircraft: state.units.aircraft ?? 0,
-                        })
-                      }
-                      className="text-[10px] font-bold text-amber-300 hover:text-amber-200 underline"
-                    >
-                      تحديد كل الجيش
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['infantry', 'tank', 'aircraft'] as const).map((uType) => {
-                      const maxAvail = state.units[uType] ?? 0;
-                      return (
-                        <div key={uType} className="space-y-1">
-                          <label className="text-[10px] text-slate-400 block truncate">
-                            {UNITS_META[uType].name} ({maxAvail})
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={maxAvail}
-                            value={Math.min(attackCounts[uType], maxAvail)}
-                            onChange={(e) =>
-                              setAttackCounts((prev) => ({
-                                ...prev,
-                                [uType]: Math.max(
-                                  0,
-                                  Math.min(maxAvail, Number(e.target.value) || 0)
-                                ),
-                              }))
-                            }
-                            className="w-full px-2 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-slate-100 text-center"
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-slate-300 bg-slate-950/75 px-2.5 py-1.5 rounded border border-slate-800">
-                    <span>سعة الحمل المختارة</span>
-                    <span className="font-num font-bold text-emerald-300">
-                      {formatNumber(armyCarryCapacity)} / {formatNumber(totalSiteLoot)} متاح
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={totalSelectedTroops <= 0 || totalSiteLoot <= 0}
-                    onClick={() =>
-                      onDispatchAttack(selectedTile.id, {
-                        infantry: selectedInf,
-                        tank: selectedTnk,
-                        aircraft: selectedAir,
-                      })
-                    }
-                    className="w-full min-h-[42px] py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Swords className="w-4 h-4" />
-                    <span>
-                      {totalSiteLoot <= 0
-                        ? 'المخزون فارغ حاليًا (قيد التجدد)'
-                        : 'هجوم ونهب الموارد (يحفظ الدرع)'}
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {selectedTile.scouted && selectedTile.lastScoutInfo && (
-            <div className="p-3.5 rounded-lg bg-blue-950/35 border border-blue-500/30 space-y-1.5 text-xs">
-              <div className="font-bold text-blue-200">آخر معلومات الاستطلاع</div>
-              <p className="text-slate-300">{selectedTile.lastScoutInfo}</p>
-            </div>
-          )}
-
-          {selectedTile.kind !== 'player_city' && (
-            <div className="p-4 rounded-lg bg-slate-900/90 border border-slate-800 space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                  <Binoculars className="w-4 h-4 text-amber-400" />
-                  <span>إرسال حملة استطلاع</span>
-                </span>
-                <span className="text-slate-400 font-num">
-                  المسافة: {dist.toFixed(1)} قطاع
-                </span>
-              </div>
-
-              <div className="space-y-1.5 text-xs text-slate-300">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">نسبة الكشف الاستخباراتي</span>
-                  <span className="font-num font-bold text-amber-300">{reconRevealPct}%</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">كشافة الاستطلاع المتاحون</span>
-                  <span className="font-num font-bold text-sky-300">{state.units.scout}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">زمن الوصول</span>
-                  <span className="font-num">{formatDuration(outboundSec)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">زمن العودة (أسرع 20%)</span>
-                  <span className="font-num text-emerald-300">{formatDuration(returnSec)}</span>
-                </div>
-              </div>
-
-              {state.units.scout > 0 ? (
-                <div className="space-y-2.5 pt-1">
-                  <div className="flex items-center gap-2">
-                    <label htmlFor="scout-count" className="text-xs text-slate-400 shrink-0">
-                      عدد الكشافة:
-                    </label>
-                    <input
-                      id="scout-count"
-                      type="number"
-                      min={1}
-                      max={state.units.scout}
-                      value={scoutCount}
-                      onChange={(e) =>
-                        setScoutCount(
-                          Math.max(1, Math.min(state.units.scout, Number(e.target.value) || 1))
-                        )
-                      }
-                      className="w-full px-3 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-slate-100"
+            {selectedTile.kind !== 'player_city' && (
+              <CommandGroup
+                title="إرسال حملة استطلاع"
+                icon={Binoculars}
+                rightSlot={
+                  <span className="text-[11px] text-slate-400 font-num">
+                    {dist.toFixed(1)} قطاع
+                  </span>
+                }
+              >
+                <div className="space-y-2.5 text-xs">
+                  <div>
+                    <CommandMetricRow
+                      label="نسبة الكشف الاستخباراتي"
+                      value={`${reconRevealPct}%`}
+                      valueTone="gold"
+                    />
+                    <CommandMetricRow
+                      label="كشافة الاستطلاع المتاحون"
+                      value={state.units.scout}
+                      valueTone="royal"
+                    />
+                    <CommandMetricRow label="زمن الوصول" value={formatDuration(outboundSec)} />
+                    <CommandMetricRow
+                      label="زمن العودة (أسرع 20%)"
+                      value={formatDuration(returnSec)}
+                      valueTone="economy"
                     />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onDispatchRecon(selectedTile.id, scoutCount)}
-                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <MapPin className="w-4 h-4" />
-                    <span>إرسال استطلاع الآن (يحافظ على درع الحماية)</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="p-2.5 rounded bg-slate-950 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
-                  <Shield className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <span>
-                    لا تملك كشافة استطلاع حاليًا. تُفتح الثكنة العسكرية لتدريب الكشافة عند المبنى الرئيسي مستوى 9.
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
 
-          {/* Military Attack Panel on Unprotected Rival Player Cities */}
-          {selectedTile.kind === 'npc_city' && onDispatchAttack && (
-            <div className="p-4 rounded-lg bg-rose-950/20 border border-rose-500/35 space-y-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-rose-200 flex items-center gap-1.5">
-                  <Swords className="w-4 h-4 text-rose-400" />
-                  <span>شن هجوم عسكري على المدينة</span>
-                </span>
-              </div>
-
-              {isSelectedProtected ? (
-                <p className="text-[11px] text-sky-300">
-                  هذه المدينة محمية بدرع حماية حاليًا ولا يمكن مهاجمتها حتى انتهاء الدرع.
-                </p>
-              ) : (
-                <>
-                  {playerHasShield && (
-                    <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-500/50 text-[11px] text-amber-200 flex items-start gap-1.5">
-                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  {state.units.scout > 0 ? (
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center gap-2">
+                        <label htmlFor="scout-count" className="text-xs text-slate-400 shrink-0">
+                          عدد الكشافة:
+                        </label>
+                        <input
+                          id="scout-count"
+                          type="number"
+                          min={1}
+                          max={state.units.scout}
+                          value={scoutCount}
+                          onChange={(e) =>
+                            setScoutCount(
+                              Math.max(1, Math.min(state.units.scout, Number(e.target.value) || 1))
+                            )
+                          }
+                          className="w-full px-3 py-1.5 rounded bg-[#070E1C] border border-slate-700 text-xs font-num text-slate-100"
+                        />
+                      </div>
+                      <CommandButton
+                        variant="primary"
+                        size="md"
+                        fullWidth
+                        icon={MapPin}
+                        onClick={() => onDispatchRecon(selectedTile.id, scoutCount)}
+                      >
+                        إرسال استطلاع الآن (يحافظ على الدرع)
+                      </CommandButton>
+                    </div>
+                  ) : (
+                    <div className="p-2.5 rounded eci-surface-inset text-[11px] text-slate-400 flex items-start gap-2">
+                      <Shield className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       <span>
-                        تنبيه هام: إرسال هجوم عسكري على مدينة لاعب أخرى سيُبطل درع الحماية الخاص بك فورًا دون أي تعويض!
+                        لا تملك كشافة استطلاع حاليًا. تُفتح الثكنة العسكرية لتدريب الكشافة عند المبنى الرئيسي مستوى 9.
                       </span>
                     </div>
                   )}
+                </div>
+              </CommandGroup>
+            )}
 
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['infantry', 'tank', 'aircraft'] as const).map((uType) => {
-                      const maxAvail = state.units[uType] ?? 0;
-                      return (
-                        <div key={uType} className="space-y-1">
-                          <label className="text-[10px] text-slate-400 block truncate">
-                            {UNITS_META[uType].name} ({maxAvail})
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={maxAvail}
-                            value={Math.min(attackCounts[uType], maxAvail)}
-                            onChange={(e) =>
-                              setAttackCounts((prev) => ({
-                                ...prev,
-                                [uType]: Math.max(
-                                  0,
-                                  Math.min(maxAvail, Number(e.target.value) || 0)
-                                ),
-                              }))
-                            }
-                            className="w-full px-2 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-num text-slate-100 text-center"
-                          />
+            {/* Military Attack Panel on Rival Player Cities */}
+            {selectedTile.kind === 'npc_city' && onDispatchAttack && (
+              <>
+                <CommandDivider label="العمليات الهجومية" />
+                <div className="space-y-3 text-xs">
+                  {isSelectedProtected ? (
+                    <p className="text-[11px] text-sky-300">
+                      هذه المدينة محمية بدرع حماية حاليًا ولا يمكن مهاجمتها حتى انتهاء الدرع.
+                    </p>
+                  ) : (
+                    <>
+                      {playerHasShield && (
+                        <div className="p-2.5 rounded bg-rose-950/35 border border-rose-500/40 text-[11px] text-rose-200 flex items-start gap-1.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                          <span>
+                            تنبيه هام: إرسال هجوم عسكري على مدينة لاعب أخرى سيُبطل درع الحماية الخاص بك فورًا دون أي تعويض!
+                          </span>
                         </div>
-                      );
-                    })}
-                  </div>
+                      )}
 
-                  <button
-                    type="button"
-                    disabled={totalSelectedTroops <= 0}
-                    onClick={() =>
-                      onDispatchAttack(selectedTile.id, {
-                        infantry: selectedInf,
-                        tank: selectedTnk,
-                        aircraft: selectedAir,
-                      })
-                    }
-                    className="w-full min-h-[42px] py-2 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Swords className="w-4 h-4" />
-                    <span>إرسال حملة الهجوم</span>
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </aside>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['infantry', 'tank', 'aircraft'] as const).map((uType) => {
+                          const maxAvail = state.units[uType] ?? 0;
+                          return (
+                            <div key={uType} className="space-y-1">
+                              <label className="text-[10px] text-slate-400 block truncate">
+                                {UNITS_META[uType].name} ({maxAvail})
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={maxAvail}
+                                value={Math.min(attackCounts[uType], maxAvail)}
+                                onChange={(e) =>
+                                  setAttackCounts((prev) => ({
+                                    ...prev,
+                                    [uType]: Math.max(
+                                      0,
+                                      Math.min(maxAvail, Number(e.target.value) || 0)
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#070E1C] border border-slate-700 text-xs font-num text-slate-100 text-center"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <CommandButton
+                        variant="military"
+                        size="md"
+                        fullWidth
+                        icon={Swords}
+                        disabled={totalSelectedTroops <= 0}
+                        onClick={() =>
+                          onDispatchAttack(selectedTile.id, {
+                            infantry: selectedInf,
+                            tank: selectedTnk,
+                            aircraft: selectedAir,
+                          })
+                        }
+                      >
+                        إرسال حملة الهجوم
+                      </CommandButton>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </aside>
+      )}
     </div>
   );
 };

@@ -26,10 +26,23 @@ import {
 } from 'lucide-react';
 import { LegalPoliciesModal } from './LegalPoliciesModal';
 import {
+  CommandButton,
+  CommandDivider,
+  CommandGroup,
+  CommandMetricRow,
+  CommandStatusTag,
+} from './PanelPrimitives';
+import {
   SMART_BOT_PLANS,
   SPEEDUP_CARDS_META,
+  formatDuration,
   resolveApiBaseUrl,
   resolveGameGraphicUrl,
+  BotConfig,
+  GameState,
+  NavSection,
+  SmartBotPlanId,
+  SpeedUpTierId,
 } from '@enginora/shared';
 import {
   ADVISOR_QUICK_CATEGORIES,
@@ -41,14 +54,6 @@ import {
   answerPlayerQuestion,
   buildSmartStrategicPlan,
 } from '../engine/advisorEngine';
-import { formatDuration } from '@enginora/shared';
-import {
-  BotConfig,
-  GameState,
-  NavSection,
-  SmartBotPlanId,
-  SpeedUpTierId,
-} from '@enginora/shared';
 
 export type AdvisorModalTab = 'qa' | 'strategy' | 'delegation' | 'tiers';
 
@@ -155,24 +160,24 @@ export const BotModal: React.FC<{
   const stepCategoryMeta = (cat: StrategicPlanStep['category']) => {
     switch (cat) {
       case 'hq':
-        return { label: 'المبنى الرئيسي', icon: Compass, badge: 'bg-amber-500/20 text-amber-300 border-amber-400/50' };
+        return { label: 'المبنى الرئيسي', icon: Compass, tone: 'gold' as const };
       case 'research':
-        return { label: 'أبحاث', icon: FlaskConical, badge: 'bg-sky-500/20 text-sky-300 border-sky-400/50' };
+        return { label: 'أبحاث', icon: FlaskConical, tone: 'royal' as const };
       case 'maritime':
-        return { label: 'بحري', icon: Anchor, badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50' };
+        return { label: 'بحري', icon: Anchor, tone: 'royal' as const };
       case 'military':
       case 'raid':
-        return { label: 'عسكري', icon: Swords, badge: 'bg-rose-500/20 text-rose-300 border-rose-400/50' };
+        return { label: 'عسكري', icon: Swords, tone: 'danger' as const };
       default:
-        return { label: 'بناء', icon: Hammer, badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50' };
+        return { label: 'بناء', icon: Hammer, tone: 'economy' as const };
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-4xl rounded-2xl glass-panel shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+      <div className="w-full max-w-4xl rounded-lg eci-surface-elevated border border-slate-700/80 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
         {/* Character-Driven Header */}
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-800 bg-[#0B1222]/90 shrink-0">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-slate-800 bg-[#081224] shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             {!portraitFailed ? (
               <img
@@ -180,29 +185,23 @@ export const BotModal: React.FC<{
                 alt={speakerName}
                 referrerPolicy="no-referrer"
                 onError={() => setPortraitFailed(true)}
-                className={`w-11 h-11 sm:w-14 sm:h-14 rounded-xl object-cover shrink-0 border-2 ${
+                className={`w-11 h-11 sm:w-12 sm:h-12 rounded-md object-cover shrink-0 border-2 ${
                   isSmart ? 'border-amber-400' : 'border-sky-400'
                 }`}
               />
             ) : (
-              <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-xl bg-blue-950 border border-amber-400/50 flex items-center justify-center shrink-0">
-                <Bot className="w-6 h-6 sm:w-7 sm:h-7 text-amber-300" />
+              <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-md bg-blue-950 border border-amber-400/50 flex items-center justify-center shrink-0">
+                <Bot className="w-6 h-6 text-amber-300" />
               </div>
             )}
             <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm sm:text-base font-bold text-slate-100 truncate">
                   {speakerName}
                 </h3>
-                <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                    isSmart
-                      ? 'bg-amber-500/15 border-amber-400/60 text-amber-300'
-                      : 'bg-sky-500/15 border-sky-400/60 text-sky-300'
-                  }`}
-                >
+                <CommandStatusTag tone={isSmart ? 'gold' : 'royal'}>
                   {isSmart ? 'الوضع الذكي: 4 بناء · 2 بحث' : 'الوضع المجاني: 2 بناء · 1 بحث'}
-                </span>
+                </CommandStatusTag>
               </div>
               <p className="text-[11px] sm:text-xs text-slate-400 truncate">
                 {analysis.currentPhaseLabel} · الخطة: {activePlan.name}
@@ -213,72 +212,63 @@ export const BotModal: React.FC<{
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[42px] min-h-[42px] flex items-center justify-center rounded-xl hover:bg-slate-800 text-slate-400 hover:text-slate-100 shrink-0"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-100 shrink-0"
             aria-label="إغلاق"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-1.5 px-3 sm:px-5 py-2 bg-slate-950/75 border-b border-slate-800 overflow-x-auto no-scrollbar shrink-0">
+        {/* Hairline Navigation Tabs */}
+        <div className="flex items-center gap-1.5 px-3 sm:px-5 py-2 bg-[#060E1D] border-b border-slate-800 overflow-x-auto no-scrollbar shrink-0">
           {[
             { id: 'qa', label: 'اسأل المستشار (أساسيات اللعبة)', icon: HelpCircle },
             { id: 'strategy', label: 'الخطط الاستراتيجية والتنفيذ', icon: Compass },
             { id: 'delegation', label: 'تفويض المهام وحقول الموارد', icon: Wrench },
             { id: 'tiers', label: 'المساعد المجاني مقابل الذكي', icon: Sparkles },
-          ].map((t) => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id as AdvisorModalTab)}
-                className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap flex items-center gap-1.5 shrink-0 ${
-                  tab === t.id
-                    ? 'bg-[#1D4ED8] text-white'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+          ].map((t) => (
+            <CommandButton
+              key={t.id}
+              size="sm"
+              variant={tab === t.id ? 'primary' : 'secondary'}
+              selected={tab === t.id}
+              icon={t.icon}
+              onClick={() => setTab(t.id as AdvisorModalTab)}
+            >
+              {t.label}
+            </CommandButton>
+          ))}
         </div>
 
         {/* Tab Bodies */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-5 text-xs flex-1">
           {/* TAB 1: Free Assistant Interactive Knowledge Q&A */}
           {tab === 'qa' && (
             <div className="space-y-4">
               {/* Quick Question Categories */}
-              <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-sky-300 flex items-center gap-1.5">
-                    <MessageSquare className="w-4 h-4" />
-                    <span>موسوعة القواعد والأساسيات — اختر سؤالاً أو اكتب استفسارك:</span>
-                  </span>
-                </div>
+              <div className="eci-surface-inset p-3.5 rounded-md border border-slate-800/85 space-y-2.5">
+                <span className="font-bold text-sky-300 flex items-center gap-1.5">
+                  <MessageSquare className="w-4 h-4" />
+                  <span>موسوعة القواعد والأساسيات — اختر سؤالاً أو اكتب استفسارك:</span>
+                </span>
 
                 <div className="flex flex-wrap gap-1.5">
                   {ADVISOR_QUICK_CATEGORIES.map((cat) => (
-                    <button
+                    <CommandButton
                       key={cat.id}
-                      type="button"
+                      size="xs"
+                      variant={selectedQaCategory === cat.id ? 'primary' : 'secondary'}
+                      selected={selectedQaCategory === cat.id}
                       onClick={() => setSelectedQaCategory(cat.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
-                        selectedQaCategory === cat.id
-                          ? 'bg-sky-600 border-sky-400 text-white'
-                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                      }`}
                     >
                       {cat.label}
-                    </button>
+                    </CommandButton>
                   ))}
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-1">
+                <CommandDivider />
+
+                <div className="flex flex-wrap gap-1.5">
                   {(
                     ADVISOR_QUICK_CATEGORIES.find((c) => c.id === selectedQaCategory) ??
                     ADVISOR_QUICK_CATEGORIES[0]
@@ -287,7 +277,7 @@ export const BotModal: React.FC<{
                       key={qText}
                       type="button"
                       onClick={() => handleAskQuestion(qText)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-950/90 hover:bg-blue-950/70 border border-slate-700 hover:border-sky-400/70 text-[11px] text-slate-200 text-right transition-colors"
+                      className="px-2.5 py-1.5 rounded bg-[#071020] hover:bg-[#10203D] border border-slate-700/80 hover:border-sky-400/70 text-[11px] text-slate-200 text-right transition-colors"
                     >
                       {qText}
                     </button>
@@ -300,7 +290,7 @@ export const BotModal: React.FC<{
                 {messages.map((msg) =>
                   msg.sender === 'player' ? (
                     <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[85%] px-3.5 py-2 rounded-xl bg-[#1D4ED8] text-white font-semibold">
+                      <div className="max-w-[85%] px-3.5 py-2 rounded-md bg-[#1D4ED8] text-white font-semibold">
                         {msg.text}
                       </div>
                     </div>
@@ -311,9 +301,9 @@ export const BotModal: React.FC<{
                           src={FREE_ADVISOR_PORTRAIT}
                           alt="المستشار طارق"
                           referrerPolicy="no-referrer"
-                          className="w-9 h-9 rounded-lg object-cover border border-sky-400/60 shrink-0 mt-0.5"
+                          className="w-9 h-9 rounded-md object-cover border border-sky-400/60 shrink-0 mt-0.5"
                         />
-                        <div className="flex-1 p-3.5 rounded-xl bg-slate-900 border border-sky-500/35 space-y-2">
+                        <div className="flex-1 p-3.5 rounded-md eci-surface-inset border border-sky-500/30 space-y-2">
                           <div className="font-bold text-amber-300 text-sm">
                             {msg.qa.topicTitle}
                           </div>
@@ -333,14 +323,14 @@ export const BotModal: React.FC<{
                           )}
                           {msg.qa.action && (
                             <div className="pt-1">
-                              <button
-                                type="button"
+                              <CommandButton
+                                variant="economy"
+                                size="xs"
+                                icon={Compass}
                                 onClick={() => handleActionLink(msg.qa?.action)}
-                                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] inline-flex items-center gap-1.5"
                               >
-                                <Compass className="w-3.5 h-3.5" />
-                                <span>{msg.qa.action.label}</span>
-                              </button>
+                                {msg.qa.action.label}
+                              </CommandButton>
                             </div>
                           )}
                         </div>
@@ -363,15 +353,11 @@ export const BotModal: React.FC<{
                   value={questionInput}
                   onChange={(e) => setQuestionInput(e.target.value)}
                   placeholder="اسأل المستشار عن المبنى الرئيسي، المخزن، الميناء، النفط، السوق، أو الجيش..."
-                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-sky-400 outline-none text-slate-100"
+                  className="flex-1 min-h-[42px] px-3.5 py-2 rounded-md bg-[#050B16] border border-slate-700/85 focus:border-amber-400/70 outline-none text-slate-100"
                 />
-                <button
-                  type="submit"
-                  className="px-4 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white font-bold flex items-center gap-1.5 shrink-0"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>اسأل</span>
-                </button>
+                <CommandButton type="submit" variant="primary" size="md" icon={Send}>
+                  اسأل
+                </CommandButton>
               </form>
             </div>
           )}
@@ -379,21 +365,21 @@ export const BotModal: React.FC<{
           {/* TAB 2: Smart Advisor Multi-Step Strategy & Execution */}
           {tab === 'strategy' && (
             <>
-              {/* Real-Time City Diagnostics */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
+              {/* Unified Real-Time City Diagnostics Strip */}
+              <div className="eci-surface rounded-lg border border-slate-800/90 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800/85">
+                <div className="p-3">
                   <div className="text-[11px] text-slate-400">خانات البناء</div>
                   <div className="text-sm font-num font-bold text-amber-300 mt-0.5">
                     {analysis.buildSlotsUsed} / {analysis.buildSlotsMax}
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                <div className="p-3">
                   <div className="text-[11px] text-slate-400">خانات الأبحاث</div>
                   <div className="text-sm font-num font-bold text-sky-300 mt-0.5">
                     {analysis.researchSlotsUsed} / {analysis.researchSlotsMax}
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                <div className="p-3">
                   <div className="text-[11px] text-slate-400">امتلاء المخزن</div>
                   <div
                     className={`text-sm font-num font-bold mt-0.5 ${
@@ -403,7 +389,7 @@ export const BotModal: React.FC<{
                     {analysis.warehouseFillPct}%
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                <div className="p-3">
                   <div className="text-[11px] text-slate-400">العمليات البحرية</div>
                   <div className="text-sm font-num font-bold text-cyan-300 mt-0.5">
                     {state.maritime.cargoShips + state.maritime.surveyVessels} سفن
@@ -411,57 +397,48 @@ export const BotModal: React.FC<{
                 </div>
               </div>
 
-              {/* Critical-Path Bottleneck Diagnosis + Batch Execution */}
-              <div className="p-4 rounded-xl bg-blue-950/35 border border-sky-500/45 space-y-3">
+              {/* Critical-Path Bottleneck Diagnosis */}
+              <div className="eci-surface-inset p-4 rounded-lg border border-sky-500/40 border-r-[3px] border-r-sky-400 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-bold text-sky-200">
                     <Compass className="w-4 h-4 text-amber-400" />
                     <span>تشخيص المسار الحرج ({activePlan.name})</span>
                   </div>
-                  <button
-                    type="button"
+                  <CommandButton
+                    variant="economy"
+                    size="sm"
+                    icon={Play}
                     onClick={onRunSmartCycle}
-                    className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold flex items-center gap-1.5 transition-colors"
                   >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>
-                      {isSmart ? 'تنفيذ حزمة الخطة الذكية' : 'تنفيذ الخطوة المثلى الآن'}
-                    </span>
-                  </button>
+                    {isSmart ? 'تنفيذ حزمة الخطة الذكية' : 'تنفيذ الخطوة المثلى الآن'}
+                  </CommandButton>
                 </div>
                 <p className="text-slate-200 leading-relaxed">{analysis.bottleneckSummary}</p>
                 {state.botConfig.lastActionSummary && (
-                  <div className="text-[11px] text-emerald-300 pt-1.5 border-t border-sky-500/20">
+                  <div className="text-[11px] text-emerald-300 pt-1.5 border-t border-slate-800/80">
                     آخر تنفيذ: {state.botConfig.lastActionSummary}
                   </div>
                 )}
               </div>
 
               {/* Prioritized Tactical Action Queue */}
-              <div className="space-y-2">
-                <div className="font-bold text-slate-200 text-sm">
-                  جدول التنفيذ المرتب حسب الأولوية الاستراتيجية:
-                </div>
-                <div className="space-y-2">
+              <CommandGroup title="جدول التنفيذ المرتب حسب الأولوية الاستراتيجية" icon={Hammer}>
+                <div className="eci-surface rounded-lg border border-slate-800/90 divide-y divide-slate-800/80">
                   {analysis.steps.map((step, idx) => {
                     const meta = stepCategoryMeta(step.category);
-                    const Icon = meta.icon;
                     return (
                       <div
                         key={step.id}
-                        className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                        className="p-3 flex flex-wrap items-center justify-between gap-3"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-num text-[11px] font-bold text-slate-400">
                               #{idx + 1}
                             </span>
-                            <span
-                              className={`px-2 py-0.5 rounded border text-[10px] font-bold inline-flex items-center gap-1 ${meta.badge}`}
-                            >
-                              <Icon className="w-3 h-3" />
-                              <span>{meta.label}</span>
-                            </span>
+                            <CommandStatusTag tone={meta.tone} icon={meta.icon}>
+                              {meta.label}
+                            </CommandStatusTag>
                             <span className="font-bold text-slate-100">{step.title}</span>
                           </div>
                           <p className="text-[11px] text-slate-400">{step.reason}</p>
@@ -474,123 +451,115 @@ export const BotModal: React.FC<{
 
                         <div className="shrink-0">
                           {step.status === 'ready' ? (
-                            <button
-                              type="button"
+                            <CommandButton
+                              variant="economy"
+                              size="xs"
+                              icon={Play}
                               onClick={() => onExecuteStep(step)}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1"
                             >
-                              <Play className="w-3 h-3" />
-                              <span>تنفيذ</span>
-                            </button>
+                              تنفيذ
+                            </CommandButton>
                           ) : (
-                            <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-amber-300 font-semibold">
+                            <CommandStatusTag tone="gold">
                               {step.status === 'queue_full'
                                 ? 'الخانات مشغولة'
                                 : step.missingText ?? 'قيد الانتظار'}
-                            </span>
+                            </CommandStatusTag>
                           )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
+              </CommandGroup>
 
               {/* Selectable Long-Term Plans */}
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-bold text-slate-200 text-sm">
-                    خطط التطوير للمدى المتوسط والطويل:
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
-                      isSmart && state.botConfig.autoDevelopCity
-                        ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
-                        : 'bg-slate-900 border-slate-700 text-slate-300'
-                    }`}
+              <CommandGroup
+                title="خطط التطوير للمدى المتوسط والطويل"
+                icon={Compass}
+                rightSlot={
+                  <CommandStatusTag
+                    tone={isSmart && state.botConfig.autoDevelopCity ? 'economy' : 'neutral'}
                   >
                     {isSmart && state.botConfig.autoDevelopCity
-                      ? 'تُنفذ تلقائيًا فور الاختيار دون تدخل يدوي'
-                      : 'اختر خطة وفعّل المستشار الذكي للتنفيذ التلقائي'}
-                  </span>
-                </div>
-
-                {!isSmart && (
-                  <div className="p-3 rounded-xl bg-amber-950/25 border border-amber-500/45 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-amber-200 text-[11px]">
-                      {hasPaidHakim
-                        ? 'اشتراكك في المستشار الذكي «حكيم» نشط — يمكنك استئناف التشغيل التلقائي ليتولى البناء والبحث والأسطول فورًا.'
-                        : 'ميزة التشغيل التلقائي للمدينة (4 بناء · 2 بحث) متاحة حصريًا لمشتركي باقة «المستشار الذكي حكيم» من المتجر الرسمي.'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (hasPaidHakim) {
-                          onToggleSmartBot();
-                        } else if (onOpenStore) {
-                          onOpenStore();
-                        } else {
-                          onNavigateAndFocus('store');
-                          onClose();
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] flex items-center gap-1 shrink-0"
-                    >
-                      <Zap className="w-3.5 h-3.5" />
-                      <span>
+                      ? 'تُنفذ تلقائيًا فور الاختيار'
+                      : 'اختر خطة وفعّل الذكي للتشغيل التلقائي'}
+                  </CommandStatusTag>
+                }
+              >
+                <div className="space-y-3">
+                  {!isSmart && (
+                    <div className="p-3 rounded-md bg-amber-950/25 border border-amber-500/40 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-amber-200 text-[11px]">
+                        {hasPaidHakim
+                          ? 'اشتراكك في المستشار الذكي «حكيم» نشط — يمكنك استئناف التشغيل التلقائي ليتولى البناء والبحث والأسطول فورًا.'
+                          : 'ميزة التشغيل التلقائي للمدينة (4 بناء · 2 بحث) متاحة حصريًا لمشتركي باقة «المستشار الذكي حكيم» من المتجر الرسمي.'}
+                      </span>
+                      <CommandButton
+                        variant="primary"
+                        size="xs"
+                        icon={Zap}
+                        onClick={() => {
+                          if (hasPaidHakim) {
+                            onToggleSmartBot();
+                          } else if (onOpenStore) {
+                            onOpenStore();
+                          } else {
+                            onNavigateAndFocus('store');
+                            onClose();
+                          }
+                        }}
+                      >
                         {hasPaidHakim
                           ? 'استئناف العمل التلقائي'
                           : 'اشترك في المستشار الذكي من المتجر'}
-                      </span>
-                    </button>
-                  </div>
-                )}
+                      </CommandButton>
+                    </div>
+                  )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {(Object.keys(SMART_BOT_PLANS) as SmartBotPlanId[]).map((pid) => {
-                    const p = SMART_BOT_PLANS[pid];
-                    const selected = state.botConfig.planId === pid;
-                    return (
-                      <button
-                        key={pid}
-                        type="button"
-                        onClick={() => {
-                          onUpdateBotConfig({ planId: pid, autoDevelopCity: true });
-                        }}
-                        className={`p-3.5 rounded-xl border text-right transition-colors space-y-1.5 ${
-                          selected
-                            ? 'bg-amber-950/25 border-amber-400/75 text-slate-100'
-                            : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-amber-300">{p.name}</span>
-                          {selected ? (
-                            <span className="text-[10px] font-bold text-emerald-300 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35">
-                              {isSmart ? 'قيد التنفيذ التلقائي' : 'خطة محددة'}
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-slate-400">
-                              اعتماد وتشغيل تلقائي
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-400 leading-relaxed">
-                          {p.tagline}
-                        </p>
-                      </button>
-                    );
-                  })}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {(Object.keys(SMART_BOT_PLANS) as SmartBotPlanId[]).map((pid) => {
+                      const p = SMART_BOT_PLANS[pid];
+                      const selected = state.botConfig.planId === pid;
+                      return (
+                        <button
+                          key={pid}
+                          type="button"
+                          onClick={() => {
+                            onUpdateBotConfig({ planId: pid, autoDevelopCity: true });
+                          }}
+                          className={`p-3.5 rounded-lg border text-right transition-colors space-y-1.5 ${
+                            selected
+                              ? 'eci-surface-elevated border-amber-400/75 border-r-[3px] border-r-amber-400 text-slate-100'
+                              : 'eci-surface border-slate-800 hover:border-slate-600 text-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-amber-300">{p.name}</span>
+                            {selected ? (
+                              <CommandStatusTag tone="economy">
+                                {isSmart ? 'قيد التنفيذ التلقائي' : 'خطة محددة'}
+                              </CommandStatusTag>
+                            ) : (
+                              <span className="text-[10px] text-slate-400">
+                                اعتماد وتشغيل تلقائي
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400 leading-relaxed">
+                            {p.tagline}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              </CommandGroup>
 
               {/* Multi-Horizon Roadmap */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              <div className="eci-surface rounded-lg border border-slate-800/90 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-slate-800/80">
                 {activePlan.horizons.map((h) => (
-                  <div
-                    key={h.phase}
-                    className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5"
-                  >
+                  <div key={h.phase} className="p-3 space-y-1">
                     <div className="font-bold text-sky-300">{h.phase}</div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">{h.goal}</p>
                   </div>
@@ -598,13 +567,10 @@ export const BotModal: React.FC<{
               </div>
 
               {/* Strategic Milestones */}
-              <div className="p-4 rounded-xl bg-slate-900/75 border border-slate-800 space-y-2">
-                <div className="font-bold text-slate-200">
-                  مؤشرات التقدم في الخطة الاستراتيجية:
-                </div>
+              <CommandGroup title="مؤشرات التقدم في الخطة الاستراتيجية" icon={CheckCircle2}>
                 <div className="space-y-1.5">
                   {analysis.milestones.map((m) => (
-                    <div key={m.label} className="flex items-center gap-2">
+                    <div key={m.label} className="flex items-center gap-2 py-1 border-b border-slate-800/60 last:border-b-0">
                       <CheckCircle2
                         className={`w-4 h-4 shrink-0 ${
                           m.completed ? 'text-emerald-400' : 'text-slate-600'
@@ -620,16 +586,16 @@ export const BotModal: React.FC<{
                     </div>
                   ))}
                 </div>
-              </div>
+              </CommandGroup>
             </>
           )}
 
           {/* TAB 3: Execution Delegation Controls */}
           {tab === 'delegation' && (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {/* Auto City Development Delegation */}
-                <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+                <div className="eci-surface p-4 rounded-lg border border-slate-800/90 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Wrench className="w-4 h-4 text-sky-400 shrink-0" />
@@ -637,36 +603,36 @@ export const BotModal: React.FC<{
                         تفويض تطوير المدينة والأبحاث والميناء
                       </span>
                     </div>
-                    <button
-                      type="button"
+                    <CommandButton
+                      size="xs"
+                      variant={state.botConfig.autoDevelopCity ? 'economy' : 'secondary'}
+                      selected={state.botConfig.autoDevelopCity}
+                      icon={state.botConfig.autoDevelopCity ? Check : undefined}
                       onClick={() =>
                         onUpdateBotConfig({
                           autoDevelopCity: !state.botConfig.autoDevelopCity,
                         })
                       }
-                      className={`px-3 py-1 rounded-lg font-bold transition-colors ${
-                        state.botConfig.autoDevelopCity
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
                     >
-                      {state.botConfig.autoDevelopCity ? 'مفوض ✓' : 'معطل'}
-                    </button>
+                      {state.botConfig.autoDevelopCity ? 'مفوض' : 'معطل'}
+                    </CommandButton>
                   </div>
                   <p className="text-slate-400 leading-relaxed">
                     ينفذ المستشار تلقائيًا خطوات المسار الحرج للمبنى الرئيسي، يوسع المخزن لتقليل الفائض المكشوف، يطلق الأبحاث المتوافقة مع «{activePlan.name}»، ويشغّل القوافل البحرية ومسح النفط.
                   </p>
-                  <button
-                    type="button"
+                  <CommandButton
+                    variant="primary"
+                    size="sm"
+                    fullWidth
+                    icon={Play}
                     onClick={onRunSmartCycle}
-                    className="w-full py-2 px-3 rounded-lg bg-[#1D4ED8] hover:bg-blue-600 text-white font-bold"
                   >
                     تشغيل دورة تنفيذ ذكية الآن
-                  </button>
+                  </CommandButton>
                 </div>
 
                 {/* Auto Resource Field Raids Delegation */}
-                <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+                <div className="eci-surface p-4 rounded-lg border border-slate-800/90 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Swords className="w-4 h-4 text-amber-400 shrink-0" />
@@ -674,22 +640,20 @@ export const BotModal: React.FC<{
                         تفويض مهاجمة حقول الموارد
                       </span>
                     </div>
-                    <button
-                      type="button"
+                    <CommandButton
+                      size="xs"
+                      variant={state.botConfig.autoRaidResourceFields ? 'economy' : 'secondary'}
+                      selected={state.botConfig.autoRaidResourceFields}
+                      icon={state.botConfig.autoRaidResourceFields ? Check : undefined}
                       onClick={() =>
                         onUpdateBotConfig({
                           autoRaidResourceFields:
                             !state.botConfig.autoRaidResourceFields,
                         })
                       }
-                      className={`px-3 py-1 rounded-lg font-bold transition-colors ${
-                        state.botConfig.autoRaidResourceFields
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
                     >
-                      {state.botConfig.autoRaidResourceFields ? 'مفوض ✓' : 'معطل'}
-                    </button>
+                      {state.botConfig.autoRaidResourceFields ? 'مفوض' : 'معطل'}
+                    </CommandButton>
                   </div>
                   <p className="text-slate-400 leading-relaxed">
                     يرسل حملات آلية إلى حقول الموارد الاستراتيجية لجلب القمح والخشب والحديد دون المساس بمدن اللاعبين.
@@ -704,36 +668,39 @@ export const BotModal: React.FC<{
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
                       {[30, 50, 70].map((pct) => (
-                        <button
+                        <CommandButton
                           key={pct}
-                          type="button"
+                          size="xs"
+                          variant={
+                            state.botConfig.minGarrisonReservePct === pct
+                              ? 'primary'
+                              : 'secondary'
+                          }
+                          selected={state.botConfig.minGarrisonReservePct === pct}
                           onClick={() =>
                             onUpdateBotConfig({ minGarrisonReservePct: pct })
                           }
-                          className={`py-1 rounded border font-num font-bold ${
-                            state.botConfig.minGarrisonReservePct === pct
-                              ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                              : 'bg-slate-950 border-slate-800 text-slate-400'
-                          }`}
                         >
-                          {pct}%
-                        </button>
+                          <span className="font-num">{pct}%</span>
+                        </CommandButton>
                       ))}
                     </div>
                   </div>
 
-                  <button
-                    type="button"
+                  <CommandButton
+                    variant="military"
+                    size="sm"
+                    fullWidth
+                    icon={Swords}
                     onClick={onRunBotResourceRaid}
-                    className="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
                   >
                     إرسال حملة حقول موارد الآن
-                  </button>
+                  </CommandButton>
                 </div>
               </div>
 
               {!isSmart && (
-                <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-500/45 flex flex-wrap items-center justify-between gap-2">
+                <div className="p-3.5 rounded-lg bg-amber-950/25 border border-amber-500/40 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-amber-200">
                     <ShieldAlert className="w-4 h-4 shrink-0" />
                     <span>
@@ -742,8 +709,10 @@ export const BotModal: React.FC<{
                         : 'التشغيل التلقائي المستمر و(4 خانات بناء · 2 بحث) يتطلب الاشتراك المدفوع في «المستشار الذكي حكيم» من المتجر.'}
                     </span>
                   </div>
-                  <button
-                    type="button"
+                  <CommandButton
+                    variant="primary"
+                    size="xs"
+                    icon={Sparkles}
                     onClick={() => {
                       if (hasPaidHakim) {
                         onToggleSmartBot();
@@ -754,14 +723,13 @@ export const BotModal: React.FC<{
                         onClose();
                       }
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
                   >
                     {hasPaidHakim ? 'تشغيل المستشار الذكي' : 'الانتقال للمتجر للاشتراك'}
-                  </button>
+                  </CommandButton>
                 </div>
               )}
 
-              <div className="p-4 rounded-xl bg-slate-900/70 border border-slate-800 space-y-1.5">
+              <div className="eci-surface-inset p-4 rounded-lg border border-slate-800/85 space-y-1.5">
                 <div className="font-bold text-slate-200 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
                   <span>حدود التفويض السيادي (لا ينفذها المستشار أبدًا دون أمر اللاعب):</span>
@@ -776,14 +744,14 @@ export const BotModal: React.FC<{
           {/* TAB 4: Free Advisor vs Smart Advisor Tiers */}
           {tab === 'tiers' && (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-4 rounded-xl bg-slate-900 border border-sky-500/35 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="eci-surface p-4 rounded-lg border border-sky-500/35 space-y-3">
                   <div className="flex items-center gap-3">
                     <img
                       src={FREE_ADVISOR_PORTRAIT}
                       alt="المساعد المجاني طارق"
                       referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-xl object-cover border border-sky-400"
+                      className="w-12 h-12 rounded-md object-cover border border-sky-400"
                     />
                     <div>
                       <div className="font-bold text-sky-300 text-sm">
@@ -803,10 +771,10 @@ export const BotModal: React.FC<{
                 </div>
 
                 <div
-                  className={`p-4 rounded-xl border space-y-3 ${
+                  className={`p-4 rounded-lg border space-y-3 ${
                     state.smartBotActive
-                      ? 'bg-amber-950/20 border-amber-400/70'
-                      : 'bg-slate-900 border-slate-800'
+                      ? 'eci-surface-elevated border-amber-400/70 border-r-[3px] border-r-amber-400'
+                      : 'eci-surface border-slate-800'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -815,7 +783,7 @@ export const BotModal: React.FC<{
                         src={SMART_ADVISOR_PORTRAIT}
                         alt="المستشار الذكي حكيم"
                         referrerPolicy="no-referrer"
-                        className="w-12 h-12 rounded-xl object-cover border border-amber-400"
+                        className="w-12 h-12 rounded-md object-cover border border-amber-400"
                       />
                       <div>
                         <div className="font-bold text-amber-300 text-sm">
@@ -827,9 +795,11 @@ export const BotModal: React.FC<{
                       </div>
                     </div>
                     {state.smartBotActive && state.smartBotExpiresAt && (
-                      <span className="font-num text-[11px] text-amber-200">
-                        متبقي {formatDuration((state.smartBotExpiresAt - now) / 1000)}
-                      </span>
+                      <CommandStatusTag tone="gold">
+                        <span className="font-num">
+                          متبقي {formatDuration((state.smartBotExpiresAt - now) / 1000)}
+                        </span>
+                      </CommandStatusTag>
                     )}
                   </div>
                   <ul className="space-y-1.5 text-slate-300">
@@ -848,25 +818,21 @@ export const BotModal: React.FC<{
                     : `اشتراك المستشار الذكي حكيم (${state.adminConfig.hakimPriceSar} ريال / ${state.adminConfig.hakimDurationDays} يومًا) متاح عبر المتجر الرسمي فقط.`}
                 </span>
                 {hasPaidHakim ? (
-                  <button
-                    type="button"
+                  <CommandButton
+                    variant={state.smartBotActive ? 'secondary' : 'economy'}
+                    size="sm"
+                    icon={Check}
                     onClick={onToggleSmartBot}
-                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors ${
-                      state.smartBotActive
-                        ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                    }`}
                   >
-                    <Check className="w-4 h-4" />
-                    <span>
-                      {state.smartBotActive
-                        ? 'إيقاف التشغيل التلقائي مؤقتًا'
-                        : 'استئناف عمل المستشار الذكي (4/2)'}
-                    </span>
-                  </button>
+                    {state.smartBotActive
+                      ? 'إيقاف التشغيل التلقائي مؤقتًا'
+                      : 'استئناف عمل المستشار الذكي (4/2)'}
+                  </CommandButton>
                 ) : (
-                  <button
-                    type="button"
+                  <CommandButton
+                    variant="primary"
+                    size="sm"
+                    icon={Sparkles}
                     onClick={() => {
                       if (onOpenStore) {
                         onOpenStore();
@@ -875,11 +841,9 @@ export const BotModal: React.FC<{
                         onClose();
                       }
                     }}
-                    className="px-4 py-2 rounded-lg font-bold flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors"
                   >
-                    <Sparkles className="w-4 h-4" />
-                    <span>اشترك في المستشار الذكي حكيم من المتجر</span>
-                  </button>
+                    اشترك في المستشار الذكي حكيم من المتجر
+                  </CommandButton>
                 )}
               </div>
             </>
@@ -928,13 +892,13 @@ export const SettingsModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4">
-      <div className="w-full max-w-lg rounded-2xl glass-panel shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-800 bg-[#0B1222]/90 shrink-0">
+      <div className="w-full max-w-lg rounded-lg eci-surface-elevated border border-slate-700/80 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-800 bg-[#081224] shrink-0">
           <h3 className="text-base font-bold text-slate-100">إعدادات المدينة والحساب</h3>
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[42px] min-h-[42px] flex items-center justify-center rounded-xl hover:bg-slate-800 text-slate-400 hover:text-slate-100"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-100"
             aria-label="إغلاق"
           >
             <X className="w-5 h-5" />
@@ -950,7 +914,7 @@ export const SettingsModal: React.FC<{
                 type="text"
                 value={cmdName}
                 onChange={(e) => setCmdName(e.target.value)}
-                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
+                className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700/85 focus:border-amber-400/70 outline-none text-slate-100"
               />
             </div>
             <div>
@@ -959,212 +923,208 @@ export const SettingsModal: React.FC<{
                 type="text"
                 value={cityName}
                 onChange={(e) => setCityName(e.target.value)}
-                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
+                className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700/85 focus:border-amber-400/70 outline-none text-slate-100"
               />
             </div>
-            <button
-              type="button"
+            <CommandButton
+              variant="primary"
+              size="md"
+              icon={Check}
               onClick={() => {
                 onUpdateProfile(cmdName.trim() || 'القائد سيف', cityName.trim() || 'عاصمة التاج');
                 onClose();
               }}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white font-bold"
             >
               حفظ البيانات
-            </button>
+            </CommandButton>
           </div>
 
+          <CommandDivider />
+
           {/* Account-bound Speed-Up Cards (7 Tiers) */}
-          <div className="pt-4 border-t border-slate-800 space-y-2">
-            <div className="font-bold text-slate-200 flex items-center gap-1.5">
-              <Zap className="w-4 h-4 text-amber-400" />
-              <span>بطاقات التسريع المرتبطة بالحساب (7 فئات — غير قابلة للتداول)</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <CommandGroup
+            title="بطاقات التسريع المرتبطة بالحساب (7 فئات)"
+            subtitle="غير قابلة للتداول في السوق"
+            icon={Zap}
+          >
+            <div className="eci-surface-inset rounded-md border border-slate-800/85 divide-y divide-slate-800/70">
               {(Object.keys(SPEEDUP_CARDS_META) as SpeedUpTierId[]).map((tier) => (
-                <div
+                <CommandMetricRow
                   key={tier}
-                  className="p-2.5 rounded-xl glass-subpanel flex items-center justify-between"
-                >
-                  <span className="text-slate-300">{SPEEDUP_CARDS_META[tier].name}</span>
-                  <span className="font-num font-bold text-amber-300">
-                    ×{state.speedUpCards[tier] ?? 0}
-                  </span>
-                </div>
+                  className="px-3"
+                  label={SPEEDUP_CARDS_META[tier].name}
+                  value={`×${state.speedUpCards[tier] ?? 0}`}
+                  valueTone={(state.speedUpCards[tier] ?? 0) > 0 ? 'gold' : 'neutral'}
+                />
               ))}
             </div>
-          </div>
+          </CommandGroup>
 
           {/* Telegram Linking & Notification Preferences (§52-§54) */}
           {onGenerateTelegramCode && onLinkTelegram && onUnlinkTelegram && onUpdateTelegramAlerts && (
-            <div className="pt-4 border-t border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                  <Send className="w-4 h-4 text-sky-400" />
-                  <span>ربط حساب تيليغرام والتنبيهات</span>
+            <>
+              <CommandDivider />
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                    <Send className="w-4 h-4 text-sky-400" />
+                    <span>ربط حساب تيليغرام والتنبيهات</span>
+                  </div>
+                  <CommandStatusTag tone={state.telegram.linked ? 'economy' : 'neutral'}>
+                    {state.telegram.linked ? `مربوط (${state.telegram.username})` : 'غير مربوط'}
+                  </CommandStatusTag>
                 </div>
-                <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    state.telegram.linked
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                      : 'bg-slate-800 text-slate-400'
-                  }`}
-                >
-                  {state.telegram.linked ? `مربوط (${state.telegram.username})` : 'غير مربوط'}
-                </span>
-              </div>
 
-              {state.telegram.linked ? (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { key: 'market', label: 'تنبيهات السوق والصفقات' },
-                        { key: 'purchases', label: 'اعتماد المدفوعات والمشتريات' },
-                        { key: 'offerExpiry', label: 'انتهاء مهلة عروض السوق' },
-                        { key: 'construction', label: 'اكتمال البناء والترقية' },
-                        { key: 'research', label: 'اكتمال الأبحاث التقنية' },
-                        { key: 'army', label: 'تحركات الجيش والهجمات' },
-                        { key: 'important', label: 'التنبيهات الأمنية الهامة' },
-                      ] as const
-                    ).map((item) => {
-                      const active = state.telegram.alerts[item.key];
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => onUpdateTelegramAlerts({ [item.key]: !active })}
-                          className={`px-3 py-2 rounded-xl border text-right flex items-center justify-between text-[11px] font-semibold transition-colors ${
-                            active
-                              ? 'bg-sky-950/50 border-sky-400/50 text-sky-100'
-                              : 'bg-slate-900 border-slate-800 text-slate-400'
-                          }`}
-                        >
-                          <span>{item.label}</span>
-                          <span className={active ? 'text-emerald-300' : 'text-slate-500'}>
-                            {active ? 'مفعّل' : 'معطّل'}
+                {state.telegram.linked ? (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { key: 'market', label: 'تنبيهات السوق والصفقات' },
+                          { key: 'purchases', label: 'اعتماد المدفوعات والمشتريات' },
+                          { key: 'offerExpiry', label: 'انتهاء مهلة عروض السوق' },
+                          { key: 'construction', label: 'اكتمال البناء والترقية' },
+                          { key: 'research', label: 'اكتمال الأبحاث التقنية' },
+                          { key: 'army', label: 'تحركات الجيش والهجمات' },
+                          { key: 'important', label: 'التنبيهات الأمنية الهامة' },
+                        ] as const
+                      ).map((item) => {
+                        const active = state.telegram.alerts[item.key];
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => onUpdateTelegramAlerts({ [item.key]: !active })}
+                            className={`px-3 py-2 rounded-md border text-right flex items-center justify-between text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'bg-[#0F2140] border-sky-400/50 text-sky-100'
+                                : 'eci-surface-inset border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            <span>{item.label}</span>
+                            <span className={active ? 'text-emerald-300' : 'text-slate-500'}>
+                              {active ? 'مفعّل' : 'معطّل'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <CommandButton
+                      variant="danger"
+                      size="xs"
+                      onClick={onUnlinkTelegram}
+                    >
+                      إلغاء ربط تيليغرام
+                    </CommandButton>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-md eci-surface-inset border border-slate-800 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <CommandButton
+                        variant="primary"
+                        size="xs"
+                        onClick={onGenerateTelegramCode}
+                      >
+                        توليد كود ربط مؤقت (15 دقيقة)
+                      </CommandButton>
+                      {state.telegram.verificationCode && tgCodeRemainingSec > 0 && (
+                        <div className="font-num text-amber-300 font-bold">
+                          {state.telegram.verificationCode}{' '}
+                          <span className="text-[10px] text-slate-400">
+                            ({formatDuration(tgCodeRemainingSec)})
                           </span>
-                        </button>
-                      );
-                    })}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={tgUsername}
+                        onChange={(e) => setTgUsername(e.target.value)}
+                        placeholder="@username"
+                        className="flex-1 min-h-[38px] px-3 py-1.5 rounded-md bg-[#050B16] border border-slate-700/85 font-num text-slate-100"
+                      />
+                      <CommandButton
+                        variant="economy"
+                        size="sm"
+                        onClick={() => onLinkTelegram(tgUsername)}
+                      >
+                        تأكيد الربط
+                      </CommandButton>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onUnlinkTelegram}
-                    className="px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/40 text-rose-200 font-bold text-[11px]"
-                  >
-                    إلغاء ربط تيليغرام
-                  </button>
-                </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={onGenerateTelegramCode}
-                      className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px]"
-                    >
-                      توليد كود ربط مؤقت (15 دقيقة)
-                    </button>
-                    {state.telegram.verificationCode && tgCodeRemainingSec > 0 && (
-                      <div className="font-num text-amber-300 font-bold">
-                        {state.telegram.verificationCode}{' '}
-                        <span className="text-[10px] text-slate-400">
-                          ({formatDuration(tgCodeRemainingSec)})
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={tgUsername}
-                      onChange={(e) => setTgUsername(e.target.value)}
-                      placeholder="@username"
-                      className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 font-num text-slate-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onLinkTelegram(tgUsername)}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
-                    >
-                      تأكيد الربط
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            </>
           )}
 
-          {/* Audio, Policies & City Reset */}
-          <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onToggleSound}
-                className="min-h-[42px] flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200"
-              >
-                {state.soundEnabled ? (
-                  <Volume2 className="w-4 h-4 text-emerald-400" />
-                ) : (
-                  <VolumeX className="w-4 h-4 text-slate-500" />
-                )}
-                <span>{state.soundEnabled ? 'الأصوات مفعلة' : 'الأصوات مكتومة'}</span>
-              </button>
+          <CommandDivider />
 
-              <button
-                type="button"
-                onClick={() => setShowPoliciesModal(true)}
-                className="min-h-[42px] flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-200"
+          {/* Audio, Policies & City Reset */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <CommandButton
+                variant="secondary"
+                size="sm"
+                icon={state.soundEnabled ? Volume2 : VolumeX}
+                onClick={onToggleSound}
               >
-                <FileText className="w-4 h-4 text-amber-300" />
-                <span>سياسة الخصوصية والشروط</span>
-              </button>
+                {state.soundEnabled ? 'الأصوات مفعلة' : 'الأصوات مكتومة'}
+              </CommandButton>
+
+              <CommandButton
+                variant="secondary"
+                size="sm"
+                icon={FileText}
+                onClick={() => setShowPoliciesModal(true)}
+              >
+                سياسة الخصوصية والشروط
+              </CommandButton>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {onLogout && (
-                <button
-                  type="button"
+                <CommandButton
+                  variant="secondary"
+                  size="sm"
+                  icon={LogOut}
                   onClick={() => {
                     onLogout();
                     onClose();
                   }}
-                  className="min-h-[42px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-200 font-semibold"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>تسجيل الخروج</span>
-                </button>
+                  تسجيل الخروج
+                </CommandButton>
               )}
 
               {!confirmReset ? (
-                <button
-                  type="button"
+                <CommandButton
+                  variant="danger"
+                  size="sm"
+                  icon={RotateCcw}
                   onClick={() => setConfirmReset(true)}
-                  className="min-h-[42px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/50 border border-rose-700/40 text-rose-300 font-semibold"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>إعادة ضبط المدينة (المستوى 1)</span>
-                </button>
+                  إعادة ضبط المدينة (المستوى 1)
+                </CommandButton>
               ) : (
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                  <CommandButton
+                    variant="danger"
+                    size="sm"
                     onClick={() => {
                       onResetCity();
                       onClose();
                     }}
-                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold"
                   >
                     تأكيد البدء من المستوى 1
-                  </button>
-                  <button
-                    type="button"
+                  </CommandButton>
+                  <CommandButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => setConfirmReset(false)}
-                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300"
                   >
                     إلغاء
-                  </button>
+                  </CommandButton>
                 </div>
               )}
             </div>

@@ -41,6 +41,7 @@ import {
   STAGE_W,
   WaterHoverEntity,
 } from './CoastalWaterLayer';
+import { CommandButton } from './PanelPrimitives';
 
 interface RealisticCityCanvasProps {
   state: GameState;
@@ -548,33 +549,46 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
         hoveredWaterEntity || hoveredLivingEntity ? 'cursor-pointer' : 'cursor-grab'
       }`}
       style={{
-        // Seamless multi-direction environmental surround matching ocean top-right & lush forest left/bottom
+        // Seamless static atmospheric fog surround around the city horizon
         background:
           livePhase === 'night'
-            ? 'radial-gradient(circle at 82% 16%, #0D2D4D 0%, #0A1B33 38%, #0C1A19 72%, #08121E 100%)'
+            ? 'radial-gradient(circle at 50% 50%, #0E1F33 0%, #0A1727 55%, #07101C 100%)'
             : livePhase === 'dusk'
-              ? 'radial-gradient(circle at 82% 16%, #144361 0%, #1B383B 42%, #1D3521 75%, #122118 100%)'
-              : 'radial-gradient(circle at 82% 16%, #185B7B 0%, #24574A 36%, #2C5121 70%, #1F3B19 100%)',
+              ? 'radial-gradient(circle at 50% 50%, #3A4B54 0%, #24333C 55%, #162229 100%)'
+              : 'radial-gradient(circle at 50% 50%, #8CAAB0 0%, #5F8088 52%, #3D5962 100%)',
       }}
     >
+      {/* Static Peripheral Horizon Mist Veil over Viewport Edges */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10"
+        style={{
+          background:
+            livePhase === 'night'
+              ? 'radial-gradient(ellipse 88% 86% at 50% 50%, transparent 66%, rgba(8, 17, 29, 0.38) 86%, rgba(7, 15, 26, 0.78) 100%)'
+              : livePhase === 'dusk'
+                ? 'radial-gradient(ellipse 88% 86% at 50% 50%, transparent 66%, rgba(36, 51, 60, 0.34) 86%, rgba(22, 34, 41, 0.72) 100%)'
+                : 'radial-gradient(ellipse 88% 86% at 50% 50%, transparent 66%, rgba(140, 170, 176, 0.32) 86%, rgba(84, 118, 126, 0.68) 100%)',
+        }}
+      />
       {/* Pending Build Banner */}
       {pendingBuildType && (
-        <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md flex items-center justify-between gap-2.5 px-3.5 py-2 bg-[#0F172A]/95 backdrop-blur-md border border-sky-400/70 rounded-xl shadow-lg">
+        <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md flex items-center justify-between gap-2.5 px-3.5 py-2 eci-surface-elevated border border-sky-400/70 rounded-md">
           <span className="text-xs font-semibold text-sky-200 leading-snug">
             اختر قطعة أرض فارغة لبناء: {BUILDINGS_META[pendingBuildType].name}
           </span>
-          <button
-            type="button"
+          <CommandButton
+            variant="danger"
+            size="xs"
             onClick={onCancelPendingBuild}
-            className="min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 whitespace-nowrap shrink-0"
           >
             إلغاء
-          </button>
+          </CommandButton>
         </div>
       )}
 
-      {/* Coordinates Badge cleanly placed Top-Left (zero collision with bottom-right AdvisorWidget) */}
-      <div className="hidden md:flex absolute top-3 left-3 z-20 pointer-events-none items-center gap-2 px-3 py-1.5 rounded-xl bg-[#090F1E]/90 backdrop-blur-md border border-slate-700/90 text-xs text-slate-200 shadow-lg">
+      {/* Coordinates Badge */}
+      <div className="hidden md:flex absolute top-3 left-3 z-20 pointer-events-none items-center gap-2 px-3 py-1.5 rounded bg-[#060D1A]/92 eci-hairline border text-xs text-slate-200">
         <Compass className="w-3.5 h-3.5 text-amber-400" />
         <span>
           {state.cityName} · <span className="font-num text-amber-300">({state.cityCoords.x} | {state.cityCoords.y})</span>
@@ -583,9 +597,9 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
 
       {/* Hover Tooltip */}
       {hoveredInfo && (
-        <div className="hidden sm:block absolute top-3 right-3 z-30 pointer-events-none px-3.5 py-2 rounded-xl bg-[#090F1E]/95 backdrop-blur-md border border-amber-500/50 shadow-lg max-w-xs">
-          <div className="text-sm font-bold text-amber-300">{hoveredInfo.title}</div>
-          <div className="text-xs text-slate-300">{hoveredInfo.subtitle}</div>
+        <div className="hidden sm:block absolute top-3 right-3 z-30 pointer-events-none px-3 py-1.5 rounded eci-surface-elevated border border-amber-500/45 max-w-xs">
+          <div className="text-xs font-bold text-amber-300">{hoveredInfo.title}</div>
+          <div className="text-[11px] text-slate-300">{hoveredInfo.subtitle}</div>
         </div>
       )}
 
@@ -593,14 +607,14 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
       <div
         onPointerDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#090F1E]/92 backdrop-blur-md border border-slate-700/90 shadow-xl max-w-[calc(100vw-6rem)] overflow-x-auto no-scrollbar"
+        className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded bg-[#060D1A]/94 eci-hairline border max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar"
       >
         <button
           type="button"
           title="تكبير"
           aria-label="تكبير"
           onClick={() => stepZoomAnchored(0.14)}
-          className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300 shrink-0"
+          className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300 shrink-0"
         >
           <ZoomIn className="w-4 h-4" />
         </button>
@@ -609,18 +623,18 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           title="تصغير"
           aria-label="تصغير"
           onClick={() => stepZoomAnchored(-0.14)}
-          className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-200 hover:text-amber-300 shrink-0"
+          className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300 shrink-0"
         >
           <ZoomOut className="w-4 h-4" />
         </button>
 
-        <div className="h-4 w-px bg-slate-700/80 shrink-0" />
+        <span className="eci-divider-v h-4 shrink-0" />
 
         <button
           type="button"
           title="نظرة شاملة على المدينة"
           onClick={() => flyToUV(0.5, 0.5, getDefaultZoom())}
-          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-800 text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap shrink-0"
+          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap shrink-0"
         >
           <Maximize2 className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden sm:inline">المدينة</span>
@@ -632,7 +646,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
             flyToUV(0.515, 0.451, 1.18);
             onSelectPlot('p-hq');
           }}
-          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-800 text-xs font-semibold text-amber-200 hover:text-amber-300 whitespace-nowrap shrink-0"
+          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap shrink-0"
         >
           <Building2 className="w-3.5 h-3.5 shrink-0 text-amber-400" />
           <span className="hidden md:inline">القيادة</span>
@@ -647,20 +661,20 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
             flyToUV(0.79, 0.2, isCompact ? 0.78 : 1.08);
             onSelectPlot('p-seaport');
           }}
-          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-xs font-semibold text-sky-200 whitespace-nowrap shrink-0"
+          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded bg-[#0F1D35] hover:bg-[#152542] border border-sky-500/35 text-xs font-semibold text-sky-200 whitespace-nowrap shrink-0"
         >
           <Anchor className="w-3.5 h-3.5 text-sky-300 shrink-0" />
           <span className="hidden sm:inline">الساحل</span>
         </button>
 
-        <div className="h-4 w-px bg-slate-700/80 shrink-0" />
+        <span className="eci-divider-v h-4 shrink-0" />
 
         {/* Compact Cycle Toggle on Mobile, Full Segmented Control on lg+ */}
         <button
           type="button"
           onClick={cycleAtmosphere}
           title={`تبديل الإضاءة (الحالي: ${activeAtmoMeta.label})`}
-          className="lg:hidden min-h-[34px] flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/45 text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0"
+          className="lg:hidden min-h-[34px] flex items-center gap-1 px-2 py-1 rounded bg-amber-500/12 border border-amber-500/40 text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0"
         >
           <activeAtmoMeta.Icon className="w-3.5 h-3.5 shrink-0" />
           <span>{activeAtmoMeta.label}</span>
@@ -685,10 +699,10 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setAtmosphereMode(id)}
-                className={`min-h-[34px] flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                className={`min-h-[34px] flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/50'
-                    : 'text-slate-300 hover:bg-slate-800 border border-transparent'
+                    ? 'bg-[#1D4ED8]/25 text-amber-300 border border-amber-400/50'
+                    : 'text-slate-300 hover:bg-[#0F1D35] border border-transparent'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -712,13 +726,19 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           transformOrigin: 'center center',
         }}
       >
-        {/* 1. Photorealistic 2.5D Isometric City Terrain & Asphalt Street Map */}
+        {/* 1. Photorealistic 2.5D Isometric City Terrain & Asphalt Street Map with soft fog-feathered outer edges */}
         <img
           src={cityUrbanBaseSrc}
           alt="خريطة المدينة الواقعية"
           draggable={false}
           referrerPolicy="no-referrer"
           className="pointer-events-none block w-full h-full object-fill"
+          style={{
+            WebkitMaskImage:
+              'radial-gradient(ellipse 90% 88% at 50% 50%, #000 64%, rgba(0,0,0,0.72) 82%, rgba(0,0,0,0.18) 95%, transparent 100%)',
+            maskImage:
+              'radial-gradient(ellipse 90% 88% at 50% 50%, #000 64%, rgba(0,0,0,0.72) 82%, rgba(0,0,0,0.18) 95%, transparent 100%)',
+          }}
         />
 
         {/* 1b. Dynamic Animated Coastal & River Water + Commercial Pier + Offshore Zone + Ships */}
@@ -735,7 +755,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           canClick={() => !dragRef.current.moved}
         />
 
-        {/* 1c. Living Strategic World: Urban Perimeter Borders, Crosswalks, Day/Dusk/Night Lighting, Right-Lane Vehicles & Sidewalk Pedestrians */}
+        {/* 1c. Living Strategic World: Perimeter Mist, Crosswalks, Day/Dusk/Night Lighting & Sidewalk Pedestrians */}
         <CityLivingWorldLayer
           buildings={state.buildings}
           blockUVs={CITY_BLOCK_UV}
@@ -745,17 +765,29 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           onAtmospherePhaseChange={setLivePhase}
         />
 
-        {/* Seamless 4-Edge Atmospheric Feather Vignette eliminating any sharp rectangular stage cutoffs */}
+        {/* Static Atmospheric Horizon Fog Borders around the 4 City Edges (no sharp or moving frame) */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
-            boxShadow:
+            background:
               livePhase === 'night'
-                ? 'inset 0 0 85px 38px rgba(8, 18, 30, 0.88)'
+                ? [
+                    'radial-gradient(ellipse 82% 80% at 50% 50%, transparent 56%, rgba(12, 24, 41, 0.55) 78%, rgba(8, 17, 29, 0.96) 95%, #07101C 100%)',
+                    'linear-gradient(to bottom, #07101C 0%, rgba(10, 23, 39, 0.75) 6%, transparent 15%, transparent 85%, rgba(10, 23, 39, 0.78) 94%, #07101C 100%)',
+                    'linear-gradient(to right, #07101C 0%, rgba(10, 23, 39, 0.75) 5%, transparent 13%, transparent 87%, rgba(10, 23, 39, 0.75) 95%, #07101C 100%)',
+                  ].join(', ')
                 : livePhase === 'dusk'
-                  ? 'inset 0 0 80px 34px rgba(18, 33, 24, 0.72)'
-                  : 'inset 0 0 75px 32px rgba(27, 54, 24, 0.65)',
+                  ? [
+                      'radial-gradient(ellipse 82% 80% at 50% 50%, transparent 56%, rgba(46, 63, 72, 0.48) 78%, rgba(28, 42, 50, 0.92) 95%, #1D2C35 100%)',
+                      'linear-gradient(to bottom, #1D2C35 0%, rgba(44, 60, 68, 0.68) 6%, transparent 15%, transparent 85%, rgba(44, 60, 68, 0.72) 94%, #1D2C35 100%)',
+                      'linear-gradient(to right, #1D2C35 0%, rgba(44, 60, 68, 0.68) 5%, transparent 13%, transparent 87%, rgba(44, 60, 68, 0.68) 95%, #1D2C35 100%)',
+                    ].join(', ')
+                  : [
+                      'radial-gradient(ellipse 82% 80% at 50% 50%, transparent 56%, rgba(154, 182, 188, 0.46) 78%, rgba(106, 140, 148, 0.9) 95%, #5F8088 100%)',
+                      'linear-gradient(to bottom, #6F9199 0%, rgba(140, 170, 176, 0.68) 6%, transparent 15%, transparent 85%, rgba(132, 162, 168, 0.72) 94%, #5F8088 100%)',
+                      'linear-gradient(to right, #6F9199 0%, rgba(140, 170, 176, 0.68) 5%, transparent 13%, transparent 87%, rgba(132, 162, 168, 0.68) 95%, #5F8088 100%)',
+                    ].join(', '),
           }}
         />
 

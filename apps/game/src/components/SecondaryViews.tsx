@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Anchor,
+  ArrowLeft,
   ArrowLeftRight,
   BarChart3,
   Bot,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -32,6 +33,7 @@ import {
   Users,
   Vote,
   Wheat,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -40,11 +42,8 @@ import {
   COOP_QUESTS_CATALOG,
   MARKET_RESOURCES_META,
   QUESTS_CATALOG,
-  SEAPORT_UPGRADE_TABLE,
   SPECIALIZATIONS,
   SPEEDUP_CARDS_META,
-} from '@enginora/shared';
-import {
   calculateMarketDealMetrics,
   formatDecimal,
   formatDuration,
@@ -67,14 +66,19 @@ import {
   getTotalGems,
   getTotalStoredResources,
   isQuestConditionMet,
-} from '@enginora/shared';
-import {
   CoopQuestLiveStatus,
   GameReport,
   GameState,
   MarketResourceId,
 } from '@enginora/shared';
-import { PanelHeader } from '@enginora/shared';
+import {
+  CommandButton,
+  CommandDivider,
+  CommandGroup,
+  CommandMetricRow,
+  CommandStatusTag,
+  PanelHeader,
+} from './PanelPrimitives';
 
 /* -------------------------------------------------------------------------- */
 /*  1. QuestsView (KSA UTC+3 Daily/Weekly Reset + Trade Points Reference)     */
@@ -106,100 +110,97 @@ export const QuestsView: React.FC<{
   };
 
   return (
-    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#070D1B] bg-[radial-gradient(ellipse_at_top_right,rgba(217,119,6,0.13),transparent_48%),radial-gradient(ellipse_at_bottom_left,rgba(29,78,216,0.14),transparent_45%)]">
+    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#060D1A]">
       <div className="max-w-4xl mx-auto space-y-5 pb-6">
         <PanelHeader
           icon={ClipboardCheck}
           title="المهام والإنجازات"
           subtitle="أكمل المهام اليومية والأسبوعية وفق التوقيت العالمي (UTC) — يبدأ اليوم الجديد الساعة 21:00 UTC واجمع الموارد وبطاقات التسريع."
           rightSlot={
-            <div className="flex items-center gap-1 p-1 rounded-xl glass-subpanel overflow-x-auto no-scrollbar max-w-full">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
               {[
                 { id: 'all', label: 'الكل' },
                 { id: 'daily', label: 'يومية' },
                 { id: 'weekly', label: 'أسبوعية' },
                 { id: 'achievement', label: 'إنجازات' },
               ].map((t) => (
-                <button
+                <CommandButton
                   key={t.id}
-                  type="button"
+                  size="sm"
+                  variant={tab === t.id ? 'primary' : 'secondary'}
+                  selected={tab === t.id}
                   onClick={() => setTab(t.id as typeof tab)}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
-                    tab === t.id
-                      ? 'bg-[#1D4ED8] text-white'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
                 >
                   {t.label}
-                </button>
+                </CommandButton>
               ))}
             </div>
           }
         />
 
-        {/* KSA Reset Timers & Quick Progress Summary */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5 text-xs">
-          <div className="group glass-panel p-3.5 rounded-2xl space-y-1">
-            <div className="flex items-center justify-between text-slate-300">
-              <span>جاهزة للاستلام</span>
-              <Zap className="w-4 h-4 text-amber-300 transition-transform group-hover:scale-110" />
-            </div>
-            <div className="text-lg sm:text-xl font-num font-bold text-amber-300">
-              {readyCount}
-            </div>
-          </div>
-          <div className="group glass-panel p-3.5 rounded-2xl space-y-1">
-            <div className="flex items-center justify-between text-slate-300">
-              <span>مهام مكتملة</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-300 transition-transform group-hover:scale-110" />
-            </div>
-            <div className="text-lg sm:text-xl font-num font-bold text-emerald-300">
-              {completedCount} / {QUESTS_CATALOG.length}
-            </div>
-          </div>
-          <div className="group glass-panel p-3.5 rounded-2xl space-y-1">
-            <div className="flex items-center justify-between text-slate-300">
-              <span>تصفير اليومي (21:00 UTC)</span>
-              <Clock className="w-4 h-4 text-sky-300" />
-            </div>
-            <div className="text-base sm:text-lg font-num font-bold text-sky-300">
-              {formatDuration(dailyResetSec)}
-            </div>
-          </div>
-          <div className="group glass-panel p-3.5 rounded-2xl space-y-1">
-            <div className="flex items-center justify-between text-slate-300">
-              <span>تصفير الأسبوعي (الأحد 21:00 UTC)</span>
-              <Gem className="w-4 h-4 text-emerald-300" />
-            </div>
-            <div className="text-base sm:text-lg font-num font-bold text-slate-200">
-              {formatDuration(weeklyResetSec)}
-            </div>
-          </div>
-        </div>
-
-        {/* Trade Points Separation Reference Card (§20) */}
-        <div className="glass-panel p-4 rounded-2xl border-emerald-500/35 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            <Coins className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div className="space-y-0.5">
-              <div className="font-bold text-emerald-200">
-                نقاط التجارة (Trade Points) — دفتر منفصل عن ENGINORA GEMS
+        {/* Unified Telemetry & Trade Points Bar */}
+        <section className="eci-surface rounded-lg border border-slate-800/90 overflow-hidden text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800/85">
+            <div className="p-3.5 space-y-1">
+              <div className="flex items-center justify-between text-slate-400">
+                <span>جاهزة للاستلام</span>
+                <Zap className="w-4 h-4 text-amber-300" />
               </div>
-              <p className="text-[11px] text-slate-300 leading-relaxed">
-                تُحتسب نقاط التجارة وفق مبيعات الموارد الأساسية في سوق التجارة (القمح والخشب والحديد) ولا تشمل تجارة الميناء أو النفط والغاز، وتبقى منفصلة تمامًا عن رصيد الجواهر.
-              </p>
+              <div className="text-lg font-num font-bold text-amber-300">{readyCount}</div>
+            </div>
+            <div className="p-3.5 space-y-1">
+              <div className="flex items-center justify-between text-slate-400">
+                <span>مهام مكتملة</span>
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+              </div>
+              <div className="text-lg font-num font-bold text-emerald-300">
+                {completedCount} / {QUESTS_CATALOG.length}
+              </div>
+            </div>
+            <div className="p-3.5 space-y-1">
+              <div className="flex items-center justify-between text-slate-400">
+                <span>تصفير اليومي (21:00 UTC)</span>
+                <Clock className="w-4 h-4 text-sky-300" />
+              </div>
+              <div className="text-base font-num font-bold text-sky-300">
+                {formatDuration(dailyResetSec)}
+              </div>
+            </div>
+            <div className="p-3.5 space-y-1">
+              <div className="flex items-center justify-between text-slate-400">
+                <span>تصفير الأسبوعي (الأحد)</span>
+                <Gem className="w-4 h-4 text-emerald-300" />
+              </div>
+              <div className="text-base font-num font-bold text-slate-200">
+                {formatDuration(weeklyResetSec)}
+              </div>
             </div>
           </div>
-          <div className="glass-subpanel px-3.5 py-2 rounded-xl text-left font-num shrink-0">
-            <div className="text-[10px] text-slate-400">نقاط الإنجاز / التجارة</div>
-            <div className="font-bold text-emerald-300">
-              {formatNumber(state.ledger.achievementPoints)} إنجاز · {formatNumber(state.ledger.tradeBalance)} تجارة
+
+          <div className="border-t border-slate-800/85 px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-[#081224]">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <Coins className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-bold text-emerald-200">
+                  نقاط التجارة (Trade Points) — دفتر منفصل عن ENGINORA GEMS
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  تُحتسب نقاط التجارة وفق مبيعات الموارد الأساسية في سوق التجارة (القمح والخشب والحديد) ولا تشمل تجارة الميناء أو النفط والغاز، وتبقى منفصلة تمامًا عن رصيد الجواهر.
+                </p>
+              </div>
+            </div>
+            <div className="font-num text-left shrink-0">
+              <div className="text-[10px] text-slate-400">نقاط الإنجاز / التجارة</div>
+              <div className="font-bold text-emerald-300">
+                {formatNumber(state.ledger.achievementPoints)} إنجاز ·{' '}
+                {formatNumber(state.ledger.tradeBalance)} تجارة
+              </div>
             </div>
           </div>
-        </div>
+        </section>
 
         {onOpenCoopQuests && (
-          <div className="glass-panel p-4 rounded-2xl border-sky-500/40 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="eci-surface p-4 rounded-lg border border-sky-500/40 border-r-[3px] border-r-sky-400 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-start gap-2.5 min-w-0 flex-1">
               <Users className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
@@ -211,17 +212,19 @@ export const QuestsView: React.FC<{
                 </p>
               </div>
             </div>
-            <button
-              type="button"
+            <CommandButton
+              variant="primary"
+              size="sm"
+              icon={Users}
               onClick={onOpenCoopQuests}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white font-bold shrink-0"
             >
               عرض المهام المشتركة
-            </button>
+            </CommandButton>
           </div>
         )}
 
-        <div className="space-y-3">
+        {/* De-carded Quests Ledger */}
+        <div className="eci-surface rounded-lg border border-slate-800/90 divide-y divide-slate-800/80 overflow-hidden">
           {filtered.map((q) => {
             const claimed = Boolean(state.questClaims[q.id]);
             const ready = !claimed && isQuestConditionMet(state, q.id);
@@ -229,20 +232,15 @@ export const QuestsView: React.FC<{
             return (
               <div
                 key={q.id}
-                className={`group glass-panel p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
-                  ready ? 'border-amber-400/60' : 'hover:border-slate-600/60'
+                className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                  ready ? 'bg-amber-500/[0.04] border-r-[3px] border-r-amber-400' : ''
                 }`}
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-2 text-xs text-slate-400">
-                    <ClipboardCheck className="w-3.5 h-3.5 text-amber-300 transition-transform group-hover:scale-110" />
+                    <ClipboardCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                     <span>{categoryLabels[q.category]}</span>
-                    {ready && (
-                      <>
-                        <span>·</span>
-                        <span className="text-amber-300 font-bold">جاهزة للاستلام</span>
-                      </>
-                    )}
+                    {ready && <CommandStatusTag tone="gold">جاهزة للاستلام</CommandStatusTag>}
                   </div>
                   <h3 className="text-sm sm:text-base font-bold text-slate-100">
                     {q.title}
@@ -279,23 +277,19 @@ export const QuestsView: React.FC<{
 
                 <div className="shrink-0">
                   {claimed ? (
-                    <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/35 text-xs font-bold text-emerald-300">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>تم الاستلام</span>
-                    </span>
+                    <CommandStatusTag tone="economy" icon={CheckCircle2}>
+                      تم الاستلام
+                    </CommandStatusTag>
                   ) : (
-                    <button
-                      type="button"
+                    <CommandButton
+                      variant={ready ? 'economy' : 'disabled'}
                       disabled={!ready}
+                      size="sm"
+                      icon={ready ? Check : Clock}
                       onClick={() => onClaimQuest(q.id)}
-                      className={`w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
-                        ready
-                          ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg shadow-amber-950/40'
-                          : 'bg-slate-800/80 text-slate-400 cursor-not-allowed'
-                      }`}
                     >
                       {ready ? 'استلام المكافأة' : 'قيد التنفيذ'}
-                    </button>
+                    </CommandButton>
                   )}
                 </div>
               </div>
@@ -344,7 +338,7 @@ export const ReportsView: React.FC<{
   };
 
   return (
-    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#070D1B] bg-[radial-gradient(ellipse_at_top_right,rgba(56,189,248,0.13),transparent_48%),radial-gradient(ellipse_at_bottom_left,rgba(29,78,216,0.12),transparent_45%)]">
+    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#060D1A]">
       <div className="max-w-4xl mx-auto space-y-5 pb-6">
         <PanelHeader
           icon={FileText}
@@ -352,13 +346,14 @@ export const ReportsView: React.FC<{
           subtitle="كل ما يحدث في مدينتك من بناء واستكشاف بحري وأبحاث ومعارك وتجارة بالتوقيت العالمي (UTC)."
           rightSlot={
             unreadCount > 0 ? (
-              <button
-                type="button"
+              <CommandButton
+                variant="primary"
+                size="sm"
+                icon={Check}
                 onClick={onMarkAllRead}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-colors"
               >
                 تحديد الكل كمقروء ({unreadCount})
-              </button>
+              </CommandButton>
             ) : undefined
           }
         />
@@ -376,47 +371,40 @@ export const ReportsView: React.FC<{
             { id: 'market', label: 'السوق والتجارة' },
             { id: 'bot', label: 'المستشار' },
           ].map((f) => (
-            <button
+            <CommandButton
               key={f.id}
-              type="button"
+              size="xs"
+              variant={filter === f.id ? 'primary' : 'secondary'}
+              selected={filter === f.id}
               onClick={() => setFilter(f.id as typeof filter)}
-              className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap shrink-0 ${
-                filter === f.id
-                  ? 'bg-[#1D4ED8] border-blue-400 text-white'
-                  : 'glass-subpanel text-slate-300 hover:border-slate-500'
-              }`}
             >
               {f.label}
-            </button>
+            </CommandButton>
           ))}
         </div>
 
         {filteredReports.length === 0 ? (
-          <div className="glass-panel p-8 rounded-2xl text-center text-xs text-slate-300">
+          <div className="eci-surface p-8 rounded-lg border border-slate-800/90 text-center text-xs text-slate-300">
             لا توجد تقارير ضمن هذا التصنيف حاليًا.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="eci-surface rounded-lg border border-slate-800/90 divide-y divide-slate-800/80 overflow-hidden">
             {filteredReports.map((rep) => (
               <article
                 key={rep.id}
-                className={`group glass-panel p-4 sm:p-5 rounded-2xl space-y-2.5 transition-colors ${
-                  rep.read ? '' : 'border-amber-400/55'
+                className={`p-4 space-y-2 transition-colors ${
+                  rep.read ? '' : 'bg-amber-500/[0.04] border-r-[3px] border-r-amber-400'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-lg glass-subpanel flex items-center justify-center shrink-0 transition-transform group-hover:scale-105">
+                    <div className="w-8 h-8 rounded bg-[#071122] border border-slate-800 flex items-center justify-center shrink-0">
                       {categoryIcon(rep.category)}
                     </div>
                     <h3 className="text-sm font-bold text-slate-100 leading-snug">
                       {rep.title}
                     </h3>
-                    {!rep.read && (
-                      <span className="text-[11px] font-bold text-amber-300 shrink-0">
-                        جديد
-                      </span>
-                    )}
+                    {!rep.read && <CommandStatusTag tone="gold">جديد</CommandStatusTag>}
                   </div>
                   <span className="text-[10px] font-num text-slate-400 shrink-0">
                     {formatKsaDateTime(rep.createdAt)}
@@ -424,7 +412,7 @@ export const ReportsView: React.FC<{
                 </div>
                 <p className="text-xs text-slate-200/95 leading-relaxed">{rep.summary}</p>
                 {rep.details.length > 0 && (
-                  <ul className="space-y-1 text-xs text-slate-400 pt-2 border-t border-slate-700/40 leading-relaxed">
+                  <ul className="space-y-1 text-xs text-slate-400 pt-2 border-t border-slate-800/75 leading-relaxed">
                     {rep.details.map((d, i) => (
                       <li key={i}>· {d}</li>
                     ))}
@@ -460,7 +448,7 @@ export const StatisticsView: React.FC<{ state: GameState; now?: number }> = ({
   const totalGems = getTotalGems(state);
 
   return (
-    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#070D1B] bg-[radial-gradient(ellipse_at_top_right,rgba(29,78,216,0.16),transparent_48%),radial-gradient(ellipse_at_bottom_left,rgba(16,185,129,0.10),transparent_45%)]">
+    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#060D1A]">
       <div className="max-w-4xl mx-auto space-y-5 pb-6">
         <PanelHeader
           icon={BarChart3}
@@ -468,19 +456,20 @@ export const StatisticsView: React.FC<{ state: GameState; now?: number }> = ({
           subtitle="نظرة واضحة على قوة مدينتك، معدلات الإنتاج المستمر، الحماية المخزنية، وفصل دفاتر الجواهر ونقاط التجارة."
         />
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {/* Unified Key Metrics Strip */}
+        <section className="eci-surface rounded-lg border border-slate-800/90 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800/85">
           {[
             { label: 'المبنى الرئيسي', val: `مستوى ${mainLv}`, color: 'text-amber-300', icon: Landmark },
             { label: 'نقاط المدينة', val: formatNumber(pts), color: 'text-slate-100', icon: TrendingUp },
             { label: 'القوة الدفاعية', val: formatNumber(def), color: 'text-sky-300', icon: Shield },
-            { label: 'القوة الهجومية', val: formatNumber(atk), color: 'text-emerald-300', icon: Flame },
+            { label: 'القوة الهجومية', val: formatNumber(atk), color: 'text-rose-300', icon: Flame },
           ].map((stat) => {
             const Icon = stat.icon;
             return (
-              <div key={stat.label} className="group glass-panel p-4 rounded-2xl space-y-1.5">
+              <div key={stat.label} className="p-4 space-y-1">
                 <div className="flex items-center justify-between text-xs text-slate-400">
                   <span>{stat.label}</span>
-                  <Icon className={`w-4 h-4 ${stat.color} transition-transform group-hover:scale-110`} />
+                  <Icon className={`w-4 h-4 ${stat.color}`} />
                 </div>
                 <div className={`text-xl font-bold font-num ${stat.color}`}>
                   {stat.val}
@@ -488,111 +477,104 @@ export const StatisticsView: React.FC<{ state: GameState; now?: number }> = ({
               </div>
             );
           })}
-        </div>
+        </section>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="group glass-panel p-5 rounded-2xl space-y-4">
-            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-emerald-300 transition-transform group-hover:scale-110" />
-              <span>معدل الإنتاج والحماية المخزنية</span>
-            </h3>
-
-            <div className="space-y-3.5 text-xs">
-              {[
-                { label: 'إنتاج القمح', val: rates.wheat, color: 'bg-amber-400', text: 'text-amber-300', icon: Wheat },
-                { label: 'إنتاج الخشب', val: rates.wood, color: 'bg-emerald-400', text: 'text-emerald-300', icon: Trees },
-                { label: 'إنتاج الحديد', val: rates.iron, color: 'bg-sky-400', text: 'text-sky-300', icon: Pickaxe },
-              ].map((item) => {
-                const ResIcon = item.icon;
-                return (
-                  <div key={item.label} className="space-y-1.5">
-                    <div className="flex justify-between items-center">
-                      <span className="text-slate-200 flex items-center gap-1.5">
-                        <ResIcon className={`w-3.5 h-3.5 ${item.text}`} />
-                        <span>{item.label}</span>
-                      </span>
-                      <span className={`font-num font-bold ${item.text}`}>
-                        +{formatNumber(item.val)} / ساعة
-                      </span>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="eci-surface p-5 rounded-lg border border-slate-800/90">
+            <CommandGroup title="معدل الإنتاج والحماية المخزنية" icon={TrendingUp}>
+              <div className="space-y-3.5 text-xs">
+                {[
+                  { label: 'إنتاج القمح', val: rates.wheat, color: 'bg-amber-400', text: 'text-amber-300', icon: Wheat },
+                  { label: 'إنتاج الخشب', val: rates.wood, color: 'bg-emerald-400', text: 'text-emerald-300', icon: Trees },
+                  { label: 'إنتاج الحديد', val: rates.iron, color: 'bg-sky-400', text: 'text-sky-300', icon: Pickaxe },
+                ].map((item) => {
+                  const ResIcon = item.icon;
+                  return (
+                    <div key={item.label} className="space-y-1.5">
+                      <div className="flex justify-between items-center">
+                        <span className="text-slate-200 flex items-center gap-1.5">
+                          <ResIcon className={`w-3.5 h-3.5 ${item.text}`} />
+                          <span>{item.label}</span>
+                        </span>
+                        <span className={`font-num font-bold ${item.text}`}>
+                          +{formatNumber(item.val)} / ساعة
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-800/90 overflow-hidden">
+                        <div
+                          className={`h-full ${item.color}`}
+                          style={{ width: `${Math.round((item.val / maxRate) * 100)}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="w-full h-2 rounded-full bg-slate-800/80 overflow-hidden">
-                      <div
-                        className={`h-full ${item.color}`}
-                        style={{ width: `${Math.round((item.val / maxRate) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
 
-              <div className="pt-3 border-t border-slate-700/45 space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-slate-200">المخزون / السعة المحمية ({storagePct}%)</span>
-                  <span className="font-num font-bold text-slate-100">
-                    {formatNumber(stored)} / {formatNumber(cap)}
-                  </span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-slate-800/80 overflow-hidden">
-                  <div
-                    className={`h-full ${
-                      excessTotal > 0 ? 'bg-amber-400' : 'bg-blue-500'
-                    }`}
-                    style={{ width: `${storagePct}%` }}
-                  />
-                </div>
-                {excessTotal > 0 ? (
-                  <div className="text-[11px] text-amber-300 leading-relaxed">
-                    فائض غير محمي: <span className="font-num font-bold">{formatNumber(excessTotal)}</span> (أقصى نهب لكل هجوم 50% = <span className="font-num font-bold">{formatNumber(maxLootablePerAttack)}</span>). الإنتاج لا يتوقف أبدًا.
+                <CommandDivider />
+
+                <div className="space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-slate-200">المخزون / السعة المحمية ({storagePct}%)</span>
+                    <span className="font-num font-bold text-slate-100">
+                      {formatNumber(stored)} / {formatNumber(cap)}
+                    </span>
                   </div>
-                ) : (
-                  <div className="text-[11px] text-emerald-300">
-                    جميع مواردك الحالية محمية بالكامل داخل سعة المخزن.
+                  <div className="w-full h-1.5 rounded-full bg-slate-800/90 overflow-hidden">
+                    <div
+                      className={`h-full ${
+                        excessTotal > 0 ? 'bg-amber-400' : 'bg-blue-500'
+                      }`}
+                      style={{ width: `${storagePct}%` }}
+                    />
                   </div>
-                )}
+                  {excessTotal > 0 ? (
+                    <div className="text-[11px] text-amber-300 leading-relaxed">
+                      فائض غير محمي: <span className="font-num font-bold">{formatNumber(excessTotal)}</span> (أقصى نهب لكل هجوم 50% = <span className="font-num font-bold">{formatNumber(maxLootablePerAttack)}</span>). الإنتاج لا يتوقف أبدًا.
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-emerald-300">
+                      جميع مواردك الحالية محمية بالكامل داخل سعة المخزن.
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            </CommandGroup>
           </div>
 
-          <div className="group glass-panel p-5 rounded-2xl space-y-3.5">
-            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              <Gem className="w-4 h-4 text-amber-400 transition-transform group-hover:scale-110" />
-              <span>التخصص والدفاتر المالية المنفصلة</span>
-            </h3>
-            <div className="space-y-2.5 text-xs">
-              <div className="flex justify-between items-center glass-subpanel px-3 py-2 rounded-xl">
-                <span className="text-slate-400">تخصص المدينة</span>
-                <span className="font-bold text-amber-300">
-                  {state.specialization
-                    ? SPECIALIZATIONS[state.specialization].name
-                    : 'يُختار عند المبنى الرئيسي 5'}
-                </span>
-              </div>
-              <div className="glass-subpanel px-3 py-2.5 rounded-xl space-y-1.5 border border-amber-500/30">
-                <div className="flex justify-between items-center">
-                  <span className="text-amber-200 font-bold">إجمالي ENGINORA GEMS</span>
-                  <span className="font-num font-bold text-amber-300">
-                    {formatNumber(totalGems)} جوهرة
-                  </span>
-                </div>
-                <div className="flex justify-between text-[11px] text-slate-400 font-num">
+          <div className="eci-surface p-5 rounded-lg border border-slate-800/90">
+            <CommandGroup title="التخصص والدفاتر المالية المنفصلة" icon={Gem}>
+              <div className="divide-y divide-slate-800/75 text-xs">
+                <CommandMetricRow
+                  label="تخصص المدينة"
+                  value={
+                    state.specialization
+                      ? SPECIALIZATIONS[state.specialization].name
+                      : 'يُختار عند المبنى الرئيسي 5'
+                  }
+                  valueTone="gold"
+                />
+                <CommandMetricRow
+                  label="إجمالي ENGINORA GEMS"
+                  value={`${formatNumber(totalGems)} جوهرة`}
+                  valueTone="gold"
+                />
+                <div className="py-2 flex justify-between text-[11px] text-slate-400 font-num">
                   <span>مشحونة: {formatNumber(state.gemLedger.chargedGems)}</span>
                   <span>مكافآت: {formatNumber(state.gemLedger.bonusGems)}</span>
                   <span>سوق: {formatNumber(state.gemLedger.marketGems)}</span>
                 </div>
+                <CommandMetricRow
+                  label="نقاط التجارة (دفتر منفصل)"
+                  value={`${formatNumber(state.ledger.tradeBalance)} نقطة`}
+                  valueTone="economy"
+                />
+                <CommandMetricRow
+                  label="مخزون النفط والغاز البحري"
+                  value={`${formatNumber(state.maritime.crudeOilStock)} نفط · ${formatNumber(state.maritime.naturalGasStock)} غاز`}
+                  valueTone="royal"
+                />
               </div>
-              <div className="flex justify-between items-center glass-subpanel px-3 py-2 rounded-xl border border-emerald-500/30">
-                <span className="text-emerald-200 font-bold">نقاط التجارة (منفصلة)</span>
-                <span className="font-num font-bold text-emerald-300">
-                  {formatNumber(state.ledger.tradeBalance)} نقطة
-                </span>
-              </div>
-              <div className="flex justify-between items-center glass-subpanel px-3 py-2 rounded-xl">
-                <span className="text-slate-400">مخزون النفط والغاز البحري</span>
-                <span className="font-num font-bold text-sky-300">
-                  {formatNumber(state.maritime.crudeOilStock)} نفط · {formatNumber(state.maritime.naturalGasStock)} غاز
-                </span>
-              </div>
-            </div>
+            </CommandGroup>
           </div>
         </div>
       </div>
@@ -647,7 +629,6 @@ export const MarketView: React.FC<MarketViewProps> = ({
   const [editPriceVal, setEditPriceVal] = useState<number>(1);
   const [ledgerQuery, setLedgerQuery] = useState('');
 
-  // Publish form state (pricing per 1,000 units)
   const [pubResource, setPubResource] = useState<MarketResourceId>('wheat');
   const [pubQty, setPubQty] = useState<number>(1000);
   const [pubPrice, setPubPrice] = useState<number>(
@@ -700,36 +681,30 @@ export const MarketView: React.FC<MarketViewProps> = ({
   };
 
   return (
-    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#070D1B] bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.12),transparent_48%),radial-gradient(ellipse_at_bottom_left,rgba(217,119,6,0.12),transparent_45%)]">
+    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#060D1A]">
       <div className="max-w-6xl mx-auto space-y-5 pb-6">
         <PanelHeader
           icon={Store}
           title="سوق التجارة العالمي (ENGINORA MARKET)"
           subtitle="بيع وشراء الموارد بالجواهر ضمن السقف الرسمي للإدارة، مع مهلة إلغاء 5 ثوانٍ وحظر إعادة البيع 14 يومًا."
           rightSlot={
-            <div className="flex items-center gap-1 p-1 rounded-xl glass-subpanel overflow-x-auto no-scrollbar max-w-full">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
               {[
                 { id: 'exchange', label: 'عروض السوق', icon: ArrowLeftRight },
                 { id: 'publish', label: 'نشر عرض بيع', icon: PlusCircle },
                 { id: 'ledger', label: `السجل التجاري (${state.market.tradeLedger.length})`, icon: FileText },
-              ].map((t) => {
-                const TabIcon = t.icon;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setTab(t.id as typeof tab)}
-                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                      tab === t.id
-                        ? 'bg-[#1D4ED8] text-white'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <TabIcon className="w-3.5 h-3.5" />
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
+              ].map((t) => (
+                <CommandButton
+                  key={t.id}
+                  size="sm"
+                  variant={tab === t.id ? 'primary' : 'secondary'}
+                  selected={tab === t.id}
+                  icon={t.icon}
+                  onClick={() => setTab(t.id as typeof tab)}
+                >
+                  {t.label}
+                </CommandButton>
+              ))}
             </div>
           }
         />
@@ -743,35 +718,38 @@ export const MarketView: React.FC<MarketViewProps> = ({
               return (
                 <div
                   key={pb.id}
-                  className="p-3.5 rounded-2xl bg-amber-950/50 border border-amber-400/70 flex flex-wrap items-center justify-between gap-3 text-xs shadow-lg"
+                  className="p-3.5 rounded-lg bg-amber-950/40 border border-amber-400/70 border-r-[3px] border-r-amber-400 flex flex-wrap items-center justify-between gap-3 text-xs"
                 >
                   <div className="flex items-center gap-2.5">
                     <Clock className="w-4 h-4 text-amber-300 animate-pulse shrink-0" />
                     <div>
                       <div className="font-bold text-amber-200">
-                        طلب شراء قيد التأكيد: {formatNumber(pb.quantity)} {rMeta.name} مقابل {formatNumber(pb.grossGems)} جوهرة
+                        طلب شراء قيد التأكيد: {formatNumber(pb.quantity)} {rMeta.name} مقابل{' '}
+                        {formatNumber(pb.grossGems)} جوهرة
                       </div>
                       <div className="text-[11px] text-slate-300">
-                        يمكنك التراجع مجانًا خلال <span className="font-num font-bold text-amber-300">{secLeft}</span> ثوانٍ قبل التنفيذ النهائي.
+                        يمكنك التراجع مجانًا خلال{' '}
+                        <span className="font-num font-bold text-amber-300">{secLeft}</span> ثوانٍ قبل التنفيذ النهائي.
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
+                    <CommandButton
+                      variant="danger"
+                      size="sm"
+                      icon={Undo2}
                       onClick={() => onCancelPendingBuy(pb.id)}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-1.5"
                     >
-                      <Undo2 className="w-3.5 h-3.5" />
-                      <span>تراجع وإلغاء الشراء</span>
-                    </button>
-                    <button
-                      type="button"
+                      تراجع وإلغاء الشراء
+                    </CommandButton>
+                    <CommandButton
+                      variant="economy"
+                      size="sm"
+                      icon={Check}
                       onClick={() => onFinalizePendingBuy(pb.id)}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
                     >
                       تأكيد فوري
-                    </button>
+                    </CommandButton>
                   </div>
                 </div>
               );
@@ -779,148 +757,146 @@ export const MarketView: React.FC<MarketViewProps> = ({
           </div>
         )}
 
-        {/* Unlock, Freeze & Monthly Quota Banner */}
-        <div
-          className={`glass-panel p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3.5 text-xs ${
+        {/* Unified Unlock, Freeze & Quota Command Strip */}
+        <section
+          className={`eci-surface rounded-lg border overflow-hidden text-xs ${
             isFrozen
-              ? 'border-rose-500/60 text-rose-100'
+              ? 'border-rose-500/55 border-r-[3px] border-r-rose-500'
               : unlocked
-                ? 'border-emerald-500/45 text-emerald-100'
-                : 'border-amber-500/45 text-amber-100'
+                ? 'border-slate-800/90 border-r-[3px] border-r-emerald-500'
+                : 'border-amber-500/45 border-r-[3px] border-r-amber-400'
           }`}
         >
-          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-            <div className="w-10 h-10 rounded-xl glass-subpanel flex items-center justify-center shrink-0">
-              {isFrozen ? (
-                <AlertTriangle className="w-5 h-5 text-rose-400" />
-              ) : unlocked ? (
-                <Store className="w-5 h-5 text-emerald-300" />
-              ) : (
-                <Lock className="w-5 h-5 text-amber-300" />
-              )}
-            </div>
-            <div className="space-y-0.5">
-              <div className="font-bold text-sm">
-                {isFrozen
-                  ? 'حسابك مجمّد مؤقتًا عن التداول بانتظار المراجعة الإدارية'
-                  : unlocked
-                    ? 'سوق التجارة مفتوح الآن — تنفيذ يدوي مباشر بين اللاعبين'
-                    : `يفتح السوق عند المبنى الرئيسي مستوى 10 (مستواك الحالي: ${mainLv} / 10)`}
-              </div>
-              <p className="text-[11px] text-slate-300/90 leading-relaxed">
-                عمولة المنصة الرسمية: <span className="font-num font-bold">{state.adminConfig.marketFeePct}%</span> · صلاحية العرض: <span className="font-num font-bold">{state.adminConfig.marketOfferDurationDays}</span> أيام · حظر إعادة بيع المشتريات: <span className="font-num font-bold">{state.adminConfig.marketResaleHoldDays}</span> يومًا · الميناء البحري (مستوى {seaportLv}).
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 font-num glass-subpanel px-3.5 py-2.5 rounded-xl shrink-0">
-            <div>
-              <div className="text-[10px] text-slate-400">ENGINORA GEMS</div>
-              <div className="font-bold text-amber-300">{formatNumber(totalGems)}</div>
-            </div>
-            <div className="h-6 w-px bg-slate-700/60" />
-            <div>
-              <div className="text-[10px] text-slate-400">نقاط التجارة (منفصل)</div>
-              <div className="font-bold text-emerald-300">{formatDecimal(state.ledger.tradeBalance)}</div>
-            </div>
-            <div className="h-6 w-px bg-slate-700/60" />
-            <div>
-              <div className="text-[10px] text-slate-400">الحصة الشهرية ({quota.totalPct}%)</div>
-              <div className="font-bold text-sky-300">
-                {formatNumber(quota.remainingUnits)} / {formatNumber(quota.capUnits)}
-              </div>
-            </div>
-            <div className="h-6 w-px bg-slate-700/60" />
-            <div>
-              <div className="text-[10px] text-slate-400">عروضك النشطة</div>
-              <div className="font-bold text-slate-100">
-                {activePlayerOffers.length} / {quota.maxActiveOffers}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 5 Commodities Stock, Reference Prices (per 1,000) & Status Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {(Object.keys(MARKET_RESOURCES_META) as MarketResourceId[]).map((resId) => {
-            const meta = MARKET_RESOURCES_META[resId];
-            const iconCfg = RESOURCE_ICON_MAP[resId];
-            const Icon = iconCfg.icon;
-            const sellable = getSellableResourceQty(state, resId, now);
-            const locked = getLockedResourceQty(state, resId, now);
-            const rBounds = state.adminConfig.resourcePriceBounds[resId];
-
-            return (
-              <div
-                key={resId}
-                className={`group glass-panel p-3.5 rounded-2xl space-y-1.5 transition-colors ${
-                  rBounds.enabled ? 'hover:border-slate-500/50' : 'opacity-75 border-rose-500/45'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-200 font-bold flex items-center gap-1">
-                    <Icon className={`w-3.5 h-3.5 ${iconCfg.tint}`} />
-                    <span>{meta.name}</span>
-                  </span>
-                  <span className={`text-[10px] font-bold ${rBounds.enabled ? 'text-emerald-300' : 'text-rose-300'}`}>
-                    {rBounds.enabled ? 'مفعّل' : 'متوقف'}
-                  </span>
-                </div>
-                <div className="flex items-baseline justify-between text-[10px] text-slate-400 font-num">
-                  <span>مرجعي / 1,000: <strong className="text-amber-300">{rBounds.referencePrice}</strong></span>
-                  <span>({rBounds.min}–{rBounds.max})</span>
-                </div>
-                <div className="flex items-baseline justify-between pt-0.5 text-xs">
-                  <span className="text-slate-400">قابل للبيع:</span>
-                  <span className="font-num font-bold text-emerald-300">
-                    {formatNumber(sellable)}
-                  </span>
-                </div>
-                {locked > 0 && (
-                  <div className="flex items-baseline justify-between text-[10px] text-amber-300">
-                    <span>محجوز 14 يومًا:</span>
-                    <span className="font-num font-bold">{formatNumber(locked)}</span>
-                  </div>
+          <div className="p-4 flex flex-wrap items-center justify-between gap-3.5">
+            <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+              <div className="w-9 h-9 rounded-md bg-[#081224] border border-slate-800 flex items-center justify-center shrink-0">
+                {isFrozen ? (
+                  <AlertTriangle className="w-5 h-5 text-rose-400" />
+                ) : unlocked ? (
+                  <Store className="w-5 h-5 text-emerald-300" />
+                ) : (
+                  <Lock className="w-5 h-5 text-amber-300" />
                 )}
               </div>
-            );
-          })}
-        </div>
+              <div className="space-y-0.5">
+                <div className="font-bold text-sm text-slate-100">
+                  {isFrozen
+                    ? 'حسابك مجمّد مؤقتًا عن التداول بانتظار المراجعة الإدارية'
+                    : unlocked
+                      ? 'سوق التجارة مفتوح الآن — تنفيذ يدوي مباشر بين اللاعبين'
+                      : `يفتح السوق عند المبنى الرئيسي مستوى 10 (مستواك الحالي: ${mainLv} / 10)`}
+                </div>
+                <p className="text-[11px] text-slate-300/90 leading-relaxed">
+                  عمولة المنصة الرسمية: <span className="font-num font-bold">{state.adminConfig.marketFeePct}%</span> · صلاحية العرض: <span className="font-num font-bold">{state.adminConfig.marketOfferDurationDays}</span> أيام · حظر إعادة البيع: <span className="font-num font-bold">{state.adminConfig.marketResaleHoldDays}</span> يومًا · الميناء (مستوى {seaportLv}).
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-x-4 gap-y-2 font-num shrink-0 border-t sm:border-t-0 pt-2.5 sm:pt-0 border-slate-800/80">
+              <div>
+                <div className="text-[10px] text-slate-400">ENGINORA GEMS</div>
+                <div className="font-bold text-amber-300">{formatNumber(totalGems)}</div>
+              </div>
+              <div className="hidden sm:block h-6 w-px bg-slate-800" />
+              <div>
+                <div className="text-[10px] text-slate-400">نقاط التجارة (منفصل)</div>
+                <div className="font-bold text-emerald-300">{formatDecimal(state.ledger.tradeBalance)}</div>
+              </div>
+              <div className="hidden sm:block h-6 w-px bg-slate-800" />
+              <div>
+                <div className="text-[10px] text-slate-400">الحصة الشهرية ({quota.totalPct}%)</div>
+                <div className="font-bold text-sky-300">
+                  {formatNumber(quota.remainingUnits)} / {formatNumber(quota.capUnits)}
+                </div>
+              </div>
+              <div className="hidden sm:block h-6 w-px bg-slate-800" />
+              <div>
+                <div className="text-[10px] text-slate-400">عروضك النشطة</div>
+                <div className="font-bold text-slate-100">
+                  {activePlayerOffers.length} / {quota.maxActiveOffers}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 5 Commodities Hairline Horizontal Strip */}
+          <div className="border-t border-slate-800/85 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800/80 bg-[#071020]">
+            {(Object.keys(MARKET_RESOURCES_META) as MarketResourceId[]).map((resId) => {
+              const meta = MARKET_RESOURCES_META[resId];
+              const iconCfg = RESOURCE_ICON_MAP[resId];
+              const Icon = iconCfg.icon;
+              const sellable = getSellableResourceQty(state, resId, now);
+              const locked = getLockedResourceQty(state, resId, now);
+              const rBounds = state.adminConfig.resourcePriceBounds[resId];
+
+              return (
+                <div
+                  key={resId}
+                  className={`p-3 space-y-1 ${rBounds.enabled ? '' : 'opacity-65'}`}
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-200 font-bold flex items-center gap-1">
+                      <Icon className={`w-3.5 h-3.5 ${iconCfg.tint}`} />
+                      <span>{meta.name}</span>
+                    </span>
+                    <CommandStatusTag tone={rBounds.enabled ? 'economy' : 'danger'}>
+                      {rBounds.enabled ? 'مفعّل' : 'متوقف'}
+                    </CommandStatusTag>
+                  </div>
+                  <div className="flex items-baseline justify-between text-[10px] text-slate-400 font-num">
+                    <span>
+                      مرجعي / 1k: <strong className="text-amber-300">{rBounds.referencePrice}</strong>
+                    </span>
+                    <span>
+                      ({rBounds.min}–{rBounds.max})
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between pt-0.5 text-[11px]">
+                    <span className="text-slate-400">قابل للبيع:</span>
+                    <span className="font-num font-bold text-emerald-300">
+                      {formatNumber(sellable)}
+                    </span>
+                  </div>
+                  {locked > 0 && (
+                    <div className="flex items-baseline justify-between text-[10px] text-amber-300">
+                      <span>محجوز 14 يومًا:</span>
+                      <span className="font-num font-bold">{formatNumber(locked)}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
         {/* TAB 1: Active Market Order Book */}
         {tab === 'exchange' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 glass-panel rounded-2xl overflow-hidden">
-              <div className="px-4 py-3.5 border-b border-slate-700/45 flex flex-wrap items-center justify-between gap-2">
+            <div className="lg:col-span-2 eci-surface rounded-lg border border-slate-800/90 overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-800/85 flex flex-wrap items-center justify-between gap-2 bg-[#081224]">
                 <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
                   <ArrowLeftRight className="w-4 h-4 text-sky-300" />
                   <span>العروض النشطة ({activeOffers.length})</span>
                 </h3>
                 <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                  <button
-                    type="button"
+                  <CommandButton
+                    size="xs"
+                    variant={resourceFilter === 'all' ? 'primary' : 'secondary'}
+                    selected={resourceFilter === 'all'}
                     onClick={() => setResourceFilter('all')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                      resourceFilter === 'all'
-                        ? 'bg-[#1D4ED8] text-white'
-                        : 'bg-slate-900 text-slate-300'
-                    }`}
                   >
                     الكل
-                  </button>
+                  </CommandButton>
                   {(Object.keys(MARKET_RESOURCES_META) as MarketResourceId[]).map((rid) => (
-                    <button
+                    <CommandButton
                       key={rid}
-                      type="button"
+                      size="xs"
+                      variant={resourceFilter === rid ? 'primary' : 'secondary'}
+                      selected={resourceFilter === rid}
                       onClick={() => setResourceFilter(rid)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap ${
-                        resourceFilter === rid
-                          ? 'bg-[#1D4ED8] text-white'
-                          : 'bg-slate-900 text-slate-300'
-                      }`}
                     >
                       {MARKET_RESOURCES_META[rid].name}
-                    </button>
+                    </CommandButton>
                   ))}
                 </div>
               </div>
@@ -930,7 +906,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                   لا توجد عروض نشطة مطابقة للفلتر حاليًا.
                 </div>
               ) : (
-                <div className="divide-y divide-slate-800/70">
+                <div className="divide-y divide-slate-800/80">
                   {activeOffers.map((offer) => {
                     const isMine = offer.sellerId === state.accountId;
                     const rMeta = MARKET_RESOURCES_META[offer.resource];
@@ -949,27 +925,28 @@ export const MarketView: React.FC<MarketViewProps> = ({
                     );
                     const totalCostGems = dealMetrics.grossGems;
                     const isEditing = editingOfferId === offer.id;
+                    const canBuy =
+                      unlocked &&
+                      !isFrozen &&
+                      offerBounds.enabled &&
+                      totalGems + 1e-6 >= totalCostGems;
 
                     return (
-                      <div key={offer.id} className="p-4 space-y-2.5 hover:bg-slate-900/40 text-xs">
+                      <div key={offer.id} className="p-4 space-y-2.5 hover:bg-slate-900/30 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <Icon className={`w-4 h-4 ${rIcon.tint}`} />
                             <span className="font-bold text-slate-100 text-sm">
                               {rMeta.name}
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-num text-[11px] text-amber-300">
-                              المتاح: {formatNumber(offer.remainingQty)} {rMeta.unit}
-                            </span>
-                            {isMine && (
-                              <span className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-[10px] font-bold text-sky-200">
-                                عرضك
+                            <CommandStatusTag tone="gold">
+                              <span className="font-num">
+                                المتاح: {formatNumber(offer.remainingQty)} {rMeta.unit}
                               </span>
-                            )}
+                            </CommandStatusTag>
+                            {isMine && <CommandStatusTag tone="royal">عرضك</CommandStatusTag>}
                             {!offerBounds.enabled && (
-                              <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-[10px] font-bold text-rose-200">
-                                متوقف إداريًا
-                              </span>
+                              <CommandStatusTag tone="danger">متوقف إداريًا</CommandStatusTag>
                             )}
                           </div>
 
@@ -983,7 +960,8 @@ export const MarketView: React.FC<MarketViewProps> = ({
                             البائع: <strong className="text-slate-200">{offer.sellerName}</strong> ({offer.sellerCity} · رئيسي {offer.sellerMainLevel})
                           </span>
                           <span className="font-num">
-                            المرجعي: {offerBounds.referencePrice} · ينتهي خلال: {formatDuration(Math.max(0, (offer.expiresAt - now) / 1000))}
+                            المرجعي: {offerBounds.referencePrice} · ينتهي خلال:{' '}
+                            {formatDuration(Math.max(0, (offer.expiresAt - now) / 1000))}
                           </span>
                         </div>
 
@@ -998,48 +976,50 @@ export const MarketView: React.FC<MarketViewProps> = ({
                                   max={offerBounds.max}
                                   value={editPriceVal}
                                   onChange={(e) => setEditPriceVal(Number(e.target.value) || offerBounds.min)}
-                                  className="w-28 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-num text-slate-100"
+                                  className="w-28 min-h-[34px] px-2.5 py-1 rounded-md bg-[#050B16] border border-slate-700 font-num text-slate-100"
                                 />
-                                <button
-                                  type="button"
+                                <CommandButton
+                                  variant="economy"
+                                  size="xs"
+                                  icon={Check}
                                   onClick={() => {
                                     onEditOffer(offer.id, editPriceVal);
                                     setEditingOfferId(null);
                                   }}
-                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
                                 >
                                   حفظ السعر
-                                </button>
-                                <button
-                                  type="button"
+                                </CommandButton>
+                                <CommandButton
+                                  variant="secondary"
+                                  size="xs"
+                                  icon={X}
                                   onClick={() => setEditingOfferId(null)}
-                                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300"
                                 >
                                   إلغاء
-                                </button>
+                                </CommandButton>
                               </>
                             ) : (
                               <>
-                                <button
-                                  type="button"
+                                <CommandButton
+                                  variant="secondary"
+                                  size="xs"
+                                  icon={Pencil}
                                   onClick={() => {
                                     setEditingOfferId(offer.id);
                                     setEditPriceVal(offer.unitPriceGems);
                                   }}
-                                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-200 font-bold flex items-center gap-1"
                                 >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                  <span>تعديل السعر</span>
-                                </button>
-                                <button
-                                  type="button"
+                                  تعديل السعر
+                                </CommandButton>
+                                <CommandButton
+                                  variant="danger"
+                                  size="xs"
                                   disabled={offer.reservedQty > 0}
+                                  icon={XCircle}
                                   onClick={() => onCancelOffer(offer.id)}
-                                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/40 text-rose-200 font-bold flex items-center gap-1 disabled:opacity-50"
                                 >
-                                  <XCircle className="w-3.5 h-3.5" />
-                                  <span>إلغاء العرض وإرجاع الكمية</span>
-                                </button>
+                                  إلغاء العرض وإرجاع الكمية
+                                </CommandButton>
                               </>
                             )}
                           </div>
@@ -1060,17 +1040,14 @@ export const MarketView: React.FC<MarketViewProps> = ({
                                   ),
                                 }))
                               }
-                              className="w-24 min-h-[38px] px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-700 font-num text-slate-100 text-center"
+                              className="w-24 min-h-[38px] px-2.5 py-1 rounded-md bg-[#050B16] border border-slate-700 font-num text-slate-100 text-center"
                             />
-                            <button
-                              type="button"
-                              disabled={!unlocked || isFrozen || !offerBounds.enabled || totalGems + 1e-6 < totalCostGems}
+                            <CommandButton
+                              variant={canBuy ? 'economy' : 'disabled'}
+                              disabled={!canBuy}
+                              size="sm"
+                              icon={ArrowLeftRight}
                               onClick={() => onInitiateBuy(offer.id, qtyInput)}
-                              className={`min-h-[38px] px-4 py-1.5 rounded-xl font-bold transition-colors ${
-                                unlocked && !isFrozen && offerBounds.enabled && totalGems + 1e-6 >= totalCostGems
-                                  ? 'bg-[#1D4ED8] hover:bg-blue-600 text-white'
-                                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                              }`}
                             >
                               {!offerBounds.enabled
                                 ? 'التداول متوقف إداريًا'
@@ -1079,7 +1056,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                                   : totalGems + 1e-6 < totalCostGems
                                     ? `تحتاج ${formatDecimal(totalCostGems)} جوهرة`
                                     : `شراء (${formatDecimal(totalCostGems)} جوهرة · 5ث إلغاء)`}
-                            </button>
+                            </CommandButton>
                           </div>
                         )}
                       </div>
@@ -1089,31 +1066,27 @@ export const MarketView: React.FC<MarketViewProps> = ({
               )}
             </div>
 
-            {/* Market Rules & Hakim Advisory Card */}
-            <div className="space-y-3.5">
-              <div className="glass-panel p-4 sm:p-5 rounded-2xl space-y-2.5 text-xs">
-                <h3 className="text-sm font-bold text-amber-300 flex items-center gap-2">
-                  <Scale className="w-4 h-4" />
-                  <span>ضوابط السوق العادل ونقاط التجارة</span>
-                </h3>
-                <ul className="space-y-1.5 text-slate-300 leading-relaxed">
-                  <li>· التسعير لكل <strong className="text-slate-100">1,000 وحدة</strong> ضمن النطاق المعتمد إداريًا (70% – 150% من المرجعي).</li>
-                  <li>· نقاط التجارة عند المستوى 10+: <strong className="text-emerald-300">{state.adminConfig.tradePointsPer100NetGems} نقطة لكل 100 جوهرة صافية</strong> على القيمة الأقل من البيع أو المرجعي بعد خصم 5% عمولة.</li>
-                  <li>· حصة البيع الشهرية: 1% لكل مستوى مبنى رئيسي (حتى 30%، وحكيم يرفعها +5% حتى 35%).</li>
-                  <li>· صلاحية العرض 7 أيام، والمشتريات محظورة من إعادة البيع 14 يومًا، مع 5 ثوانٍ لإلغاء الشراء.</li>
-                </ul>
+            {/* Market Rules & Hakim Advisory Column */}
+            <div className="space-y-4">
+              <div className="eci-surface p-4 rounded-lg border border-slate-800/90 text-xs">
+                <CommandGroup title="ضوابط السوق العادل ونقاط التجارة" icon={Scale}>
+                  <ul className="space-y-2 text-slate-300 leading-relaxed">
+                    <li>· التسعير لكل <strong className="text-slate-100">1,000 وحدة</strong> ضمن النطاق المعتمد إداريًا (70% – 150% من المرجعي).</li>
+                    <li>· نقاط التجارة عند المستوى 10+: <strong className="text-emerald-300">{state.adminConfig.tradePointsPer100NetGems} نقطة لكل 100 جوهرة صافية</strong> على القيمة الأقل من البيع أو المرجعي بعد خصم 5% عمولة.</li>
+                    <li>· حصة البيع الشهرية: 1% لكل مستوى مبنى رئيسي (حتى 30%، وحكيم يرفعها +5% حتى 35%).</li>
+                    <li>· صلاحية العرض 7 أيام، والمشتريات محظورة من إعادة البيع 14 يومًا، مع 5 ثوانٍ لإلغاء الشراء.</li>
+                  </ul>
+                </CommandGroup>
               </div>
 
-              <div className="glass-panel p-4 sm:p-5 rounded-2xl border-amber-500/35 space-y-2 text-xs">
-                <h3 className="text-sm font-bold text-sky-300 flex items-center gap-2">
-                  <Bot className="w-4 h-4 text-amber-400" />
-                  <span>دور المستشار حكيم في السوق</span>
-                </h3>
-                <p className="text-slate-300 leading-relaxed">
-                  {state.smartBotActive
-                    ? 'المستشار الذكي حكيم يرفع سقف حصتك الشهرية +5% ويسمح بعرضين نشطين متزامنين، ويقترح السعر المرجعي العادل فقط دون أي بيع أو شراء تلقائي.'
-                    : 'جميع صفقات البيع والشراء تُنفذ يدويًا بقرارك المباشر؛ يمكنك تفعيل حكيم لرفع حصتك الشهرية +5% والحصول على عرضين نشطين.'}
-                </p>
+              <div className="eci-surface p-4 rounded-lg border border-amber-500/35 border-r-[3px] border-r-amber-400 text-xs">
+                <CommandGroup title="دور المستشار حكيم في السوق" icon={Bot}>
+                  <p className="text-slate-300 leading-relaxed">
+                    {state.smartBotActive
+                      ? 'المستشار الذكي حكيم يرفع سقف حصتك الشهرية +5% ويسمح بعرضين نشطين متزامنين، ويقترح السعر المرجعي العادل فقط دون أي بيع أو شراء تلقائي.'
+                      : 'جميع صفقات البيع والشراء تُنفذ يدويًا بقرارك المباشر؛ يمكنك تفعيل حكيم لرفع حصتك الشهرية +5% والحصول على عرضين نشطين.'}
+                  </p>
+                </CommandGroup>
               </div>
             </div>
           </div>
@@ -1122,15 +1095,17 @@ export const MarketView: React.FC<MarketViewProps> = ({
         {/* TAB 2: Publish Market Offer */}
         {tab === 'publish' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="glass-panel p-5 rounded-2xl space-y-4">
-              <h3 className="text-sm font-bold text-slate-100">نشر عرض بيع جديد بالجواهر</h3>
+            <div className="eci-surface p-5 rounded-lg border border-slate-800/90 space-y-4">
+              <h3 className="text-sm font-bold text-slate-100 pb-2 border-b border-slate-800/80">
+                نشر عرض بيع جديد بالجواهر
+              </h3>
 
               <div>
                 <label className="block text-slate-300 mb-1.5">المورد المراد بيعه</label>
                 <select
                   value={pubResource}
                   onChange={(e) => handleSelectPubResource(e.target.value as MarketResourceId)}
-                  className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-slate-100"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700 text-slate-100"
                 >
                   {(Object.keys(MARKET_RESOURCES_META) as MarketResourceId[]).map((rid) => {
                     const m = MARKET_RESOURCES_META[rid];
@@ -1155,7 +1130,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                     max={Math.max(1, Math.min(sellableSelected, quota.remainingUnits))}
                     value={pubQty}
                     onChange={(e) => setPubQty(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-slate-100"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700 font-num text-slate-100"
                   />
                 </div>
                 <div>
@@ -1169,12 +1144,12 @@ export const MarketView: React.FC<MarketViewProps> = ({
                     max={bounds.max}
                     value={pubPrice}
                     onChange={(e) => setPubPrice(Number(e.target.value) || bounds.min)}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-slate-100"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700 font-num text-slate-100"
                   />
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-sky-950/30 border border-sky-500/35 flex items-center justify-between gap-2">
+              <div className="p-3 rounded-md eci-surface-inset border border-sky-500/35 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sky-200">
                   <Info className="w-4 h-4 text-sky-300 shrink-0" />
                   <span>
@@ -1182,64 +1157,67 @@ export const MarketView: React.FC<MarketViewProps> = ({
                     <strong className="font-num text-amber-300">{suggestedFairPrice} جوهرة</strong>
                   </span>
                 </div>
-                <button
-                  type="button"
+                <CommandButton
+                  variant="secondary"
+                  size="xs"
                   onClick={() => setPubPrice(suggestedFairPrice)}
-                  className="px-2.5 py-1 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 text-sky-100 font-bold shrink-0"
                 >
                   تطبيق
-                </button>
+                </CommandButton>
               </div>
             </div>
 
-            <div className="glass-panel p-5 rounded-2xl flex flex-col justify-between space-y-4">
+            <div className="eci-surface p-5 rounded-lg border border-slate-800/90 flex flex-col justify-between space-y-4">
               <div className="space-y-3">
-                <h3 className="text-sm font-bold text-slate-100">ملخص العرض والعمولة ونقاط التجارة</h3>
-                <div className="glass-subpanel p-4 rounded-xl space-y-2 font-num">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">إجمالي قيمة البيع الفعلية</span>
-                    <span className="font-bold text-slate-100">
-                      {formatDecimal(publishMetrics.grossGems)} جوهرة
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">القيمة المؤهلة للنقاط (الأقل من الفعلي أو المرجعي)</span>
-                    <span className="font-bold text-sky-300">
-                      {formatDecimal(publishMetrics.eligibleGrossGems)} جوهرة
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">
-                      عمولة المنصة ({state.adminConfig.marketFeePct}%)
-                    </span>
-                    <span className="font-bold text-amber-300">
-                      {formatDecimal(publishMetrics.commissionGems)} جوهرة
-                    </span>
-                  </div>
-                  <div className="flex justify-between pt-2 border-t border-slate-700/45 text-sm">
-                    <span className="font-bold text-slate-100">صافي العائد (جواهر سوق)</span>
-                    <span className="font-bold text-emerald-300">
-                      {formatDecimal(publishMetrics.netSellerGems)} جوهرة
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-xs pt-1">
-                    <span className="text-slate-300">
-                      {pubResource === 'crude_oil' || pubResource === 'natural_gas'
+                <h3 className="text-sm font-bold text-slate-100 pb-2 border-b border-slate-800/80">
+                  ملخص العرض والعمولة ونقاط التجارة
+                </h3>
+                <div className="divide-y divide-slate-800/75">
+                  <CommandMetricRow
+                    label="إجمالي قيمة البيع الفعلية"
+                    value={`${formatDecimal(publishMetrics.grossGems)} جوهرة`}
+                  />
+                  <CommandMetricRow
+                    label="القيمة المؤهلة للنقاط (الأقل من الفعلي أو المرجعي)"
+                    value={`${formatDecimal(publishMetrics.eligibleGrossGems)} جوهرة`}
+                    valueTone="royal"
+                  />
+                  <CommandMetricRow
+                    label={`عمولة المنصة (${state.adminConfig.marketFeePct}%)`}
+                    value={`${formatDecimal(publishMetrics.commissionGems)} جوهرة`}
+                    valueTone="gold"
+                  />
+                  <CommandMetricRow
+                    label="صافي العائد (جواهر سوق)"
+                    value={`${formatDecimal(publishMetrics.netSellerGems)} جوهرة`}
+                    valueTone="economy"
+                  />
+                  <CommandMetricRow
+                    label={
+                      pubResource === 'crude_oil' || pubResource === 'natural_gas'
                         ? 'نقاط التجارة (النفط والغاز خارج دفتر نقاط التجارة)'
-                        : `نقاط التجارة المتوقعة (${state.adminConfig.tradePointsPer100NetGems} / 100 صافي مرجعي)`}
-                    </span>
-                    <span className="font-bold text-emerald-300">
-                      +{formatDecimal(publishMetrics.tradePointsEarned)} نقطة
-                    </span>
-                  </div>
+                        : `نقاط التجارة المتوقعة (${state.adminConfig.tradePointsPer100NetGems} / 100 صافي مرجعي)`
+                    }
+                    value={`+${formatDecimal(publishMetrics.tradePointsEarned)} نقطة`}
+                    valueTone="economy"
+                  />
                 </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
+                <p className="text-[11px] text-slate-400 leading-relaxed pt-1">
                   العروض النشطة: {activePlayerOffers.length} / {quota.maxActiveOffers} · متبقي من الحصة الشهرية: {formatNumber(quota.remainingUnits)} وحدة.
                 </p>
               </div>
 
-              <button
-                type="button"
+              <CommandButton
+                variant={
+                  !unlocked ||
+                  isFrozen ||
+                  !bounds.enabled ||
+                  activePlayerOffers.length >= quota.maxActiveOffers ||
+                  pubQty > sellableSelected ||
+                  pubQty > quota.remainingUnits
+                    ? 'disabled'
+                    : 'economy'
+                }
                 disabled={
                   !unlocked ||
                   isFrozen ||
@@ -1248,26 +1226,28 @@ export const MarketView: React.FC<MarketViewProps> = ({
                   pubQty > sellableSelected ||
                   pubQty > quota.remainingUnits
                 }
+                size="md"
+                fullWidth
+                icon={PlusCircle}
                 onClick={() => {
                   onPublishOffer(pubResource, pubQty, pubPrice);
                   setTab('exchange');
                 }}
-                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold transition-colors"
               >
                 {!bounds.enabled
                   ? 'تم إيقاف تداول هذا المنتج إداريًا'
                   : unlocked
                     ? 'نشر عرض البيع الآن'
                     : `يفتح عند المبنى الرئيسي 10 (حاليًا ${mainLv})`}
-              </button>
+              </CommandButton>
             </div>
           </div>
         )}
 
         {/* TAB 3: Searchable Trade Ledger (السجل التجاري) */}
         {tab === 'ledger' && (
-          <div className="glass-panel rounded-2xl overflow-hidden text-xs">
-            <div className="px-4 py-3.5 border-b border-slate-700/45 flex flex-wrap items-center justify-between gap-3">
+          <div className="eci-surface rounded-lg border border-slate-800/90 overflow-hidden text-xs">
+            <div className="px-4 py-3 border-b border-slate-800/85 flex flex-wrap items-center justify-between gap-3 bg-[#081224]">
               <h3 className="text-sm font-bold text-slate-100">السجل التجاري الموثق</h3>
               <div className="relative w-full sm:w-64">
                 <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
@@ -1276,7 +1256,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                   value={ledgerQuery}
                   onChange={(e) => setLedgerQuery(e.target.value)}
                   placeholder="بحث بالمورد أو التاجر..."
-                  className="w-full min-h-[38px] pr-9 pl-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
+                  className="w-full min-h-[38px] pr-9 pl-3 py-1.5 rounded-md bg-[#050B16] border border-slate-700 text-slate-100"
                 />
               </div>
             </div>
@@ -1288,7 +1268,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-right min-w-[640px]">
-                  <thead className="bg-slate-950/60 text-slate-400 border-b border-slate-800">
+                  <thead className="bg-[#070E1C] text-slate-400 border-b border-slate-800">
                     <tr>
                       <th className="py-2.5 px-3">العملية</th>
                       <th className="py-2.5 px-3">السلعة والكمية</th>
@@ -1298,7 +1278,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                       <th className="py-2.5 px-3">التوقيت (UTC)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70">
+                  <tbody className="divide-y divide-slate-800/80">
                     {filteredLedger.map((row) => (
                       <tr key={row.id} className="hover:bg-slate-900/40">
                         <td className="py-2.5 px-3 font-bold text-amber-300">
@@ -1318,7 +1298,11 @@ export const MarketView: React.FC<MarketViewProps> = ({
                             : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-slate-300">
-                          {row.sellerName} → {row.buyerName}
+                          <span className="inline-flex items-center gap-1">
+                            <span>{row.sellerName}</span>
+                            <ArrowLeft className="w-3 h-3 text-slate-500" />
+                            <span>{row.buyerName}</span>
+                          </span>
                         </td>
                         <td className="py-2.5 px-3 font-num text-[11px] text-slate-400">
                           {formatKsaDateTime(row.createdAt)}
@@ -1466,51 +1450,45 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
   const coopQuestsList = coopQuestsData?.quests ?? fallbackCoopList;
 
   return (
-    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#070D1B] bg-[radial-gradient(ellipse_at_top_right,rgba(29,78,216,0.16),transparent_48%),radial-gradient(ellipse_at_bottom_left,rgba(14,165,233,0.12),transparent_45%)]">
+    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#060D1A]">
       <div className="max-w-6xl mx-auto space-y-5 pb-6">
         <PanelHeader
           icon={Users}
           title="التحالفات والمهام المشتركة"
           subtitle="يُفتح مركز التحالف عند المبنى الرئيسي مستوى 10 — حد التحالف 10 لاعبين مع مهام جماعية مشتركة على مستوى السيرفر."
           rightSlot={
-            <div className="flex items-center gap-1 p-1 rounded-xl glass-subpanel overflow-x-auto no-scrollbar max-w-full">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
               {[
                 { id: 'directory', label: 'دليل وتأسيس التحالف', icon: Users },
                 { id: 'coop_quests', label: 'المهام المشتركة', icon: ClipboardCheck },
                 { id: 'council', label: 'التصويت والتنسيق', icon: Vote },
                 { id: 'treasury', label: 'الدفاع والوفود', icon: Landmark },
-              ].map((t) => {
-                const TabIcon = t.icon;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setTab(t.id as typeof tab)}
-                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                      tab === t.id
-                        ? 'bg-[#1D4ED8] text-white'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <TabIcon className="w-3.5 h-3.5" />
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
+              ].map((t) => (
+                <CommandButton
+                  key={t.id}
+                  size="sm"
+                  variant={tab === t.id ? 'primary' : 'secondary'}
+                  selected={tab === t.id}
+                  icon={t.icon}
+                  onClick={() => setTab(t.id as typeof tab)}
+                >
+                  {t.label}
+                </CommandButton>
+              ))}
             </div>
           }
         />
 
         {/* Status & Unlock Prerequisites Banner */}
-        <div
-          className={`glass-panel p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3.5 text-xs ${
+        <section
+          className={`eci-surface p-4 rounded-lg border flex flex-wrap items-center justify-between gap-3.5 text-xs ${
             centerReady
-              ? 'border-sky-400/45 text-sky-100'
-              : 'border-amber-500/45 text-amber-100'
+              ? 'border-sky-500/40 border-r-[3px] border-r-sky-400 text-sky-100'
+              : 'border-amber-500/40 border-r-[3px] border-r-amber-400 text-amber-100'
           }`}
         >
           <div className="flex items-start sm:items-center gap-3 flex-1 min-w-0">
-            <div className="w-10 h-10 rounded-xl glass-subpanel flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-md bg-[#081224] border border-slate-800 flex items-center justify-center shrink-0">
               {centerReady ? (
                 <Landmark className="w-5 h-5 text-sky-300" />
               ) : (
@@ -1529,20 +1507,20 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
             </div>
           </div>
 
-          <div className="font-num glass-subpanel px-4 py-2.5 rounded-xl text-right shrink-0">
+          <div className="font-num text-right shrink-0 border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-800">
             <div className="text-[10px] text-slate-400">نقاط مدينتك</div>
             <div className="font-bold text-amber-300">{formatNumber(cityPts)} نقطة</div>
           </div>
-        </div>
+        </section>
 
-        {/* Active Player Alliance Card if in an Alliance */}
+        {/* Active Player Alliance Strip */}
         {currentAlliance && (
-          <div className="glass-panel p-5 rounded-2xl border-emerald-500/50 flex flex-wrap items-center justify-between gap-4 text-xs">
+          <div className="eci-surface-elevated p-4 rounded-lg border border-emerald-500/45 border-r-[3px] border-r-emerald-400 flex flex-wrap items-center justify-between gap-4 text-xs">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 font-num font-bold text-emerald-300">
-                  [{currentAlliance.tag}]
-                </span>
+                <CommandStatusTag tone="economy">
+                  <span className="font-num">[{currentAlliance.tag}]</span>
+                </CommandStatusTag>
                 <h3 className="text-base font-bold text-slate-100">
                   {currentAlliance.name}
                 </h3>
@@ -1555,13 +1533,13 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
               </div>
             </div>
             {onLeaveAlliance && (
-              <button
-                type="button"
+              <CommandButton
+                variant="danger"
+                size="sm"
                 onClick={onLeaveAlliance}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/45 text-rose-200 font-bold"
               >
                 مغادرة التحالف
-              </button>
+              </CommandButton>
             )}
           </div>
         )}
@@ -1569,70 +1547,68 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
         {/* TAB 1: Directory & Create Alliance */}
         {tab === 'directory' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 space-y-3.5">
-              {REGIONAL_ALLIANCES.map((al) => (
-                <div
-                  key={al.id}
-                  className="group glass-panel p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors hover:border-sky-400/40"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2.5">
-                      <span className="px-2 py-0.5 rounded-lg bg-blue-950/70 border border-sky-400/40 text-[11px] font-num font-bold text-sky-300">
-                        [{al.tag}]
-                      </span>
-                      <h3 className="text-sm sm:text-base font-bold text-slate-100">
-                        {al.name}
-                      </h3>
-                    </div>
-                    <div className="text-xs text-slate-300/85 flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span>القائد: {al.leader}</span>
-                      <span>·</span>
-                      <span className="font-num">الأعضاء: {al.members}</span>
-                      <span>·</span>
-                      <span className="font-num text-amber-300">
-                        القوة: {formatNumber(al.power)}
-                      </span>
-                    </div>
-                    <div className="text-xs text-emerald-300 font-medium">{al.perk}</div>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={!centerReady || mainLv < al.minMainLv || Boolean(currentAlliance)}
-                    className={`w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
-                      centerReady && mainLv >= al.minMainLv && !currentAlliance
-                        ? 'bg-[#1D4ED8] hover:bg-blue-600 text-white'
-                        : 'bg-slate-800/80 text-slate-400 cursor-not-allowed'
-                    }`}
+            <div className="lg:col-span-2 eci-surface rounded-lg border border-slate-800/90 divide-y divide-slate-800/80 overflow-hidden">
+              {REGIONAL_ALLIANCES.map((al) => {
+                const canJoin = centerReady && mainLv >= al.minMainLv && !currentAlliance;
+                return (
+                  <div
+                    key={al.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors hover:bg-slate-900/30"
                   >
-                    {currentAlliance
-                      ? 'منضم لتحالف حاليًا'
-                      : !centerReady
-                        ? 'يتطلب مركز التحالف'
-                        : mainLv < al.minMainLv
-                          ? `يتطلب المبنى الرئيسي ${al.minMainLv}`
-                          : 'إرسال طلب انضمام'}
-                  </button>
-                </div>
-              ))}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2.5">
+                        <CommandStatusTag tone="royal">
+                          <span className="font-num">[{al.tag}]</span>
+                        </CommandStatusTag>
+                        <h3 className="text-sm sm:text-base font-bold text-slate-100">
+                          {al.name}
+                        </h3>
+                      </div>
+                      <div className="text-xs text-slate-300/85 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span>القائد: {al.leader}</span>
+                        <span>·</span>
+                        <span className="font-num">الأعضاء: {al.members}</span>
+                        <span>·</span>
+                        <span className="font-num text-amber-300">
+                          القوة: {formatNumber(al.power)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-emerald-300 font-medium">{al.perk}</div>
+                    </div>
+
+                    <CommandButton
+                      variant={canJoin ? 'primary' : 'disabled'}
+                      disabled={!canJoin}
+                      size="sm"
+                    >
+                      {currentAlliance
+                        ? 'منضم لتحالف حاليًا'
+                        : !centerReady
+                          ? 'يتطلب مركز التحالف'
+                          : mainLv < al.minMainLv
+                            ? `يتطلب المبنى الرئيسي ${al.minMainLv}`
+                            : 'إرسال طلب انضمام'}
+                    </CommandButton>
+                  </div>
+                );
+              })}
             </div>
 
-            <div className="group glass-panel p-5 rounded-2xl space-y-3.5 text-xs h-fit">
-              <div className="flex items-center justify-between gap-2">
+            <div className="eci-surface p-5 rounded-lg border border-slate-800/90 space-y-3.5 text-xs h-fit">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
                 <div className="flex items-center gap-2 text-sm font-bold text-amber-300">
-                  <Users className="w-4 h-4 transition-transform group-hover:scale-110" />
+                  <Users className="w-4 h-4" />
                   <span>تأسيس تحالف جديد</span>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-                  مجاني (10 أعضاء)
-                </span>
+                <CommandStatusTag tone="economy">مجاني (10 أعضاء)</CommandStatusTag>
               </div>
               <p className="text-slate-300/85 leading-relaxed">
                 أنشئ تحالفك الخاص مجانًا وادعُ حتى 9 قادة آخرين لتنسيق الدفاع والمشروعات المشتركة.
               </p>
               {cooldownRemainingMs > 0 && (
-                <div className="p-2.5 rounded-xl bg-amber-950/35 border border-amber-500/40 text-[11px] text-amber-200 font-num">
-                  مهلة التأسيس التالي: متبقي {Math.ceil(cooldownRemainingMs / (24 * 60 * 60 * 1000))} يومًا من أصل 30 يومًا.
+                <div className="p-2.5 rounded-md bg-amber-950/35 border border-amber-500/40 text-[11px] text-amber-200 font-num">
+                  مهلة التأسيس التالي: متبقي{' '}
+                  {Math.ceil(cooldownRemainingMs / (24 * 60 * 60 * 1000))} يومًا من أصل 30 يومًا.
                 </div>
               )}
               <div className="space-y-2.5">
@@ -1641,7 +1617,7 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
                   value={allianceName}
                   onChange={(e) => setAllianceName(e.target.value)}
                   placeholder="اسم التحالف (3 أحرف على الأقل)"
-                  className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-700 text-slate-100"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700 text-slate-100"
                 />
                 <input
                   type="text"
@@ -1649,26 +1625,27 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
                   value={allianceTag}
                   onChange={(e) => setAllianceTag(e.target.value.toUpperCase())}
                   placeholder="اختصار التحالف (مثل ENGN)"
-                  className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-700 font-num text-slate-100"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700 font-num text-slate-100"
                 />
-                <button
-                  type="button"
+                <CommandButton
+                  variant={
+                    centerReady && !currentAlliance && cooldownRemainingMs <= 0
+                      ? 'economy'
+                      : 'disabled'
+                  }
                   disabled={
                     !centerReady ||
                     Boolean(currentAlliance) ||
                     cooldownRemainingMs > 0 ||
                     !onCreateAlliance
                   }
+                  size="md"
+                  fullWidth
                   onClick={() => {
                     if (onCreateAlliance) {
                       onCreateAlliance(allianceName, allianceTag);
                     }
                   }}
-                  className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl font-bold transition-colors ${
-                    centerReady && !currentAlliance && cooldownRemainingMs <= 0
-                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                      : 'bg-slate-800/80 text-slate-400 cursor-not-allowed'
-                  }`}
                 >
                   {currentAlliance
                     ? 'غادر تحالفك الحالي أولًا'
@@ -1677,7 +1654,7 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
                       : centerReady
                         ? 'إنشاء التحالف مجانًا'
                         : 'ابنِ مركز التحالف أولًا (رئيسي 10)'}
-                </button>
+                </CommandButton>
               </div>
             </div>
           </div>
@@ -1686,7 +1663,7 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
         {/* TAB 2: Server-Wide Cooperative Shared Quests */}
         {tab === 'coop_quests' && (
           <div className="space-y-4">
-            <div className="glass-panel p-4 rounded-2xl border-sky-400/40 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="eci-surface p-4 rounded-lg border border-sky-500/40 border-r-[3px] border-r-sky-400 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="space-y-1">
                 <div className="font-bold text-sm text-sky-200 flex items-center gap-2">
                   <ClipboardCheck className="w-4 h-4 text-amber-300" />
@@ -1699,20 +1676,21 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
                 </p>
               </div>
               {onRefreshCoopQuests && (
-                <button
-                  type="button"
+                <CommandButton
+                  variant="secondary"
+                  size="sm"
                   disabled={coopLoading}
+                  loading={coopLoading}
+                  icon={RefreshCw}
                   onClick={onRefreshCoopQuests}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${coopLoading ? 'animate-spin' : ''}`} />
-                  <span>{coopLoading ? 'جاري التحديث...' : 'تحديث التقدم'}</span>
-                </button>
+                  {coopLoading ? 'جاري التحديث...' : 'تحديث التقدم'}
+                </CommandButton>
               )}
             </div>
 
             {!centerReady && (
-              <div className="p-3.5 rounded-2xl bg-amber-950/35 border border-amber-500/45 text-amber-100 text-xs flex items-center gap-2.5">
+              <div className="p-3.5 rounded-lg bg-amber-950/35 border border-amber-500/45 border-r-[3px] border-r-amber-400 text-amber-100 text-xs flex items-center gap-2.5">
                 <Lock className="w-4 h-4 text-amber-300 shrink-0" />
                 <span>
                   أنت تساهم بتطوير مدينتك تلقائيًا في المهام المشتركة، ولكن استلام المكافآت يُفتح بعد ترقية المبنى الرئيسي إلى المستوى 10 وبناء «مركز التحالف».
@@ -1727,12 +1705,12 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
                 return (
                   <div
                     key={quest.id}
-                    className={`glass-panel p-5 rounded-2xl flex flex-col justify-between gap-4 text-xs transition-colors ${
+                    className={`eci-surface p-5 rounded-lg border flex flex-col justify-between gap-4 text-xs transition-colors ${
                       item.canClaim
-                        ? 'border-amber-400/70'
+                        ? 'border-amber-400/70 border-r-[3px] border-r-amber-400'
                         : item.claimed
-                          ? 'border-emerald-500/45'
-                          : 'hover:border-sky-400/40'
+                          ? 'border-emerald-500/45 border-r-[3px] border-r-emerald-400'
+                          : 'border-slate-800/90 hover:border-slate-700'
                     }`}
                   >
                     <div className="space-y-3">
@@ -1740,9 +1718,9 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
                         <h3 className="text-sm sm:text-base font-bold text-slate-100">
                           {quest.title}
                         </h3>
-                        <span className="font-num px-2.5 py-0.5 rounded-lg glass-subpanel text-[11px] text-sky-300">
-                          المساهمون: {item.contributorsCount}
-                        </span>
+                        <CommandStatusTag tone="royal">
+                          <span className="font-num">المساهمون: {item.contributorsCount}</span>
+                        </CommandStatusTag>
                       </div>
 
                       <p className="text-slate-300 leading-relaxed">{quest.description}</p>
@@ -1760,7 +1738,7 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
                             {formatNumber(item.currentValue)} / {formatNumber(item.targetValue)} ({item.progressPct}%)
                           </span>
                         </div>
-                        <div className="w-full h-2.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+                        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
                           <div
                             className={`h-full transition-all duration-300 ${
                               item.completed ? 'bg-emerald-500' : 'bg-amber-400'
@@ -1794,26 +1772,28 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
 
                     <div className="pt-1">
                       {item.claimed ? (
-                        <div className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 font-bold flex items-center justify-center gap-1.5">
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>تم استلام مكافأة السيرفر</span>
-                        </div>
+                        <CommandStatusTag tone="economy" icon={CheckCircle2}>
+                          تم استلام مكافأة السيرفر
+                        </CommandStatusTag>
                       ) : item.canClaim && onClaimCoopQuest ? (
-                        <button
-                          type="button"
+                        <CommandButton
+                          variant="economy"
+                          size="md"
+                          fullWidth
+                          loading={isClaimingThis}
                           disabled={isClaimingThis}
+                          icon={Check}
                           onClick={() => onClaimCoopQuest(quest.id)}
-                          className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold transition-colors disabled:opacity-60"
                         >
                           {isClaimingThis ? 'جاري الصرف...' : 'استلام المكافأة المشتركة'}
-                        </button>
+                        </CommandButton>
                       ) : item.completed && !centerReady ? (
-                        <div className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-slate-900/80 border border-slate-700 text-amber-200 font-bold flex items-center justify-center gap-1.5">
+                        <div className="w-full min-h-[38px] px-3 py-2 rounded-md eci-surface-inset border border-slate-700 text-amber-200 font-bold flex items-center justify-center gap-1.5">
                           <Lock className="w-4 h-4 text-amber-300" />
                           <span>مكتمل — يتطلب رئيسي 10 ومركز التحالف للاستلام</span>
                         </div>
                       ) : (
-                        <div className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-slate-800/75 text-slate-400 font-bold flex items-center justify-center">
+                        <div className="w-full min-h-[38px] px-3 py-2 rounded-md eci-surface-inset border border-slate-800 text-slate-400 font-bold flex items-center justify-center">
                           قيد الإنجاز الجماعي في السيرفر
                         </div>
                       )}
@@ -1825,35 +1805,26 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
           </div>
         )}
 
-        {/* TAB 2: Diplomatic Council & Coalition Voting */}
+        {/* TAB 3: Diplomatic Council & Coalition Voting */}
         {tab === 'council' && (
-          <div className="space-y-4">
+          <div className="eci-surface rounded-lg border border-slate-800/90 divide-y divide-slate-800/80 overflow-hidden">
             {COUNCIL_PROPOSALS.map((prop) => {
               const vote = votedProposals[prop.id];
               return (
-                <div
-                  key={prop.id}
-                  className="group glass-panel p-5 rounded-2xl space-y-3.5 text-xs"
-                >
+                <div key={prop.id} className="p-5 space-y-3.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
-                      <Vote className="w-4 h-4 text-sky-300 transition-transform group-hover:scale-110 shrink-0" />
+                      <Vote className="w-4 h-4 text-sky-300 shrink-0" />
                       <span>{prop.title}</span>
                     </div>
-                    <span className="font-num text-amber-300 font-bold">
-                      {prop.endsIn}
-                    </span>
+                    <CommandStatusTag tone="gold">
+                      <span className="font-num">{prop.endsIn}</span>
+                    </CommandStatusTag>
                   </div>
 
-                  <div className="w-full h-2.5 rounded-full bg-slate-900/90 overflow-hidden flex">
-                    <div
-                      className="h-full bg-emerald-500"
-                      style={{ width: `${prop.yesPct}%` }}
-                    />
-                    <div
-                      className="h-full bg-rose-500"
-                      style={{ width: `${prop.noPct}%` }}
-                    />
+                  <div className="w-full h-2 rounded-full bg-slate-900/90 overflow-hidden flex">
+                    <div className="h-full bg-emerald-500" style={{ width: `${prop.yesPct}%` }} />
+                    <div className="h-full bg-rose-500" style={{ width: `${prop.noPct}%` }} />
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1862,38 +1833,30 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
                       <span className="text-rose-300 font-bold">{prop.noPct}%</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
+                      <CommandButton
+                        variant={centerReady ? 'economy' : 'disabled'}
                         disabled={!centerReady}
+                        selected={vote === 'yes'}
+                        size="sm"
+                        icon={Check}
                         onClick={() =>
                           setVotedProposals((p) => ({ ...p, [prop.id]: 'yes' }))
                         }
-                        className={`min-h-[42px] px-4 py-1.5 rounded-xl font-bold ${
-                          vote === 'yes'
-                            ? 'bg-emerald-600 text-white'
-                            : centerReady
-                              ? 'bg-slate-800/80 hover:bg-emerald-700 text-slate-200'
-                              : 'bg-slate-900/80 text-slate-500 cursor-not-allowed'
-                        }`}
                       >
                         موافق
-                      </button>
-                      <button
-                        type="button"
+                      </CommandButton>
+                      <CommandButton
+                        variant={centerReady ? 'danger' : 'disabled'}
                         disabled={!centerReady}
+                        selected={vote === 'no'}
+                        size="sm"
+                        icon={X}
                         onClick={() =>
                           setVotedProposals((p) => ({ ...p, [prop.id]: 'no' }))
                         }
-                        className={`min-h-[42px] px-4 py-1.5 rounded-xl font-bold ${
-                          vote === 'no'
-                            ? 'bg-rose-600 text-white'
-                            : centerReady
-                              ? 'bg-slate-800/80 hover:bg-rose-700 text-slate-200'
-                              : 'bg-slate-900/80 text-slate-500 cursor-not-allowed'
-                        }`}
                       >
                         معارض
-                      </button>
+                      </CommandButton>
                     </div>
                   </div>
                 </div>
@@ -1902,47 +1865,53 @@ export const AlliancesView: React.FC<AlliancesViewProps> = ({
           </div>
         )}
 
-        {/* TAB 3: Shared Defense Reinforcements & Coordination */}
+        {/* TAB 4: Shared Defense Reinforcements & Coordination */}
         {tab === 'treasury' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="group glass-panel p-5 rounded-2xl space-y-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-sky-300 flex items-center gap-2">
-                  <Shield className="w-4 h-4 transition-transform group-hover:scale-110" />
-                  <span>دعم الحلفاء وحماية المدينة</span>
-                </span>
-                <span className="font-num font-bold text-amber-300">
-                  {embassySlots} بعثات
-                </span>
-              </div>
-              <p className="text-slate-300 leading-relaxed">
-                يستقبل مركز التحالف قوات المساعدة من أعضاء التحالف (حد أقصى 10 أعضاء) لحماية المدينة وقت الخطر.
-              </p>
-              <div className="glass-subpanel p-3.5 rounded-xl space-y-2 font-num">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">مستوى مركز التحالف</span>
-                  <span className="font-bold text-slate-100">{acLv} / 5</span>
+            <div className="eci-surface p-5 rounded-lg border border-slate-800/90">
+              <CommandGroup
+                title="دعم الحلفاء وحماية المدينة"
+                icon={Shield}
+                rightSlot={
+                  <CommandStatusTag tone="gold">
+                    <span className="font-num">{embassySlots} بعثات</span>
+                  </CommandStatusTag>
+                }
+              >
+                <div className="space-y-3">
+                  <p className="text-slate-300 leading-relaxed">
+                    يستقبل مركز التحالف قوات المساعدة من أعضاء التحالف (حد أقصى 10 أعضاء) لحماية المدينة وقت الخطر.
+                  </p>
+                  <div className="divide-y divide-slate-800/75">
+                    <CommandMetricRow label="مستوى مركز التحالف" value={`${acLv} / 5`} />
+                    <CommandMetricRow
+                      label="سعة البعثات المتاحة"
+                      value={`${embassySlots} وفود`}
+                      valueTone="royal"
+                    />
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">سعة البعثات المتاحة</span>
-                  <span className="font-bold text-sky-300">{embassySlots} وفود</span>
-                </div>
-              </div>
+              </CommandGroup>
             </div>
 
-            <div className="group glass-panel p-5 rounded-2xl space-y-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-amber-300 flex items-center gap-2">
-                  <Landmark className="w-4 h-4 transition-transform group-hover:scale-110" />
-                  <span>ضوابط العضوية والتأسيس</span>
-                </span>
-                <span className="text-[11px] text-emerald-300 font-bold">مفعّل</span>
-              </div>
-              <ul className="space-y-2 text-slate-300 leading-relaxed">
-                <li>· الحد الأقصى لأعضاء التحالف: <strong className="font-num text-amber-300">10</strong> لاعبين.</li>
-                <li>· تأسيس أول تحالف: <strong className="text-emerald-300">مجاني بالكامل</strong>.</li>
-                <li>· مهلة التبريد بين كل إنشاء تحالف جديد: <strong className="font-num text-sky-300">30 يومًا</strong>.</li>
-              </ul>
+            <div className="eci-surface p-5 rounded-lg border border-slate-800/90">
+              <CommandGroup
+                title="ضوابط العضوية والتأسيس"
+                icon={Landmark}
+                rightSlot={<CommandStatusTag tone="economy">مفعّل</CommandStatusTag>}
+              >
+                <ul className="space-y-2 text-slate-300 leading-relaxed">
+                  <li>
+                    · الحد الأقصى لأعضاء التحالف: <strong className="font-num text-amber-300">10</strong> لاعبين.
+                  </li>
+                  <li>
+                    · تأسيس أول تحالف: <strong className="text-emerald-300">مجاني بالكامل</strong>.
+                  </li>
+                  <li>
+                    · مهلة التبريد بين كل إنشاء تحالف جديد: <strong className="font-num text-sky-300">30 يومًا</strong>.
+                  </li>
+                </ul>
+              </CommandGroup>
             </div>
           </div>
         )}

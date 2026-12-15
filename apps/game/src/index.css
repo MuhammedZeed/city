@@ -6,18 +6,46 @@
     --font-display: 'Changa', 'Cairo', system-ui, sans-serif;
     --font-body: 'Cairo', system-ui, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+    /* ENGINORA COMMAND INTERFACE — 60 / 30 / 10 Semantic Palette */
+    --eci-bg-canvas: #060D1A;      /* 60%: Deep Military Navy */
+    --eci-bg-surface: #0A1426;     /* 30%: Structural Dark Navy-Slate */
+    --eci-bg-elevated: #0F1D35;    /* Elevated Drawers & Modals */
+    --eci-bg-inset: #070E1C;       /* Recessed Telemetry Wells & Inputs */
+
+    /* Hairline Borders & Dividers */
+    --eci-border-hairline: rgba(148, 163, 184, 0.14);
+    --eci-border-strong: rgba(148, 163, 184, 0.28);
+    --eci-border-gold: rgba(212, 163, 56, 0.42);
+    --eci-border-royal: rgba(37, 99, 235, 0.55);
+    --eci-border-danger: rgba(220, 38, 38, 0.48);
+
+    /* 10% Functional Semantic Accents */
+    --eci-gold: #D4A338;           /* Metallic Gold: Ranks, Currencies, Priority */
+    --eci-gold-soft: rgba(212, 163, 56, 0.12);
+    --eci-royal: #1D4ED8;          /* Royal Blue: Primary Commands & Active Focus */
+    --eci-royal-hover: #2563EB;
+    --eci-economy: #15803D;        /* Calm Green: Production & Economy Success */
+    --eci-economy-text: #4ADE80;
+    --eci-danger: #B91C1C;         /* Controlled Crimson: Warnings & Combat Risk */
+    --eci-danger-text: #FCA5A5;
+
+    /* Typography Hierarchy */
+    --eci-text-primary: #F1F5F9;
+    --eci-text-secondary: #94A3B8; /* Metallic Gray */
+    --eci-text-muted: #64748B;
   }
 
   html, body {
     font-family: var(--font-body);
-    background-color: #0b1120;
-    color: #f1f5f9;
+    background-color: var(--eci-bg-canvas);
+    color: var(--eci-text-primary);
     overflow-x: clip;
     overscroll-behavior-y: auto;
     -webkit-overflow-scrolling: touch;
   }
 
-  button, a, select, input {
+  button, a, select, input, textarea {
     touch-action: manipulation;
   }
 
@@ -43,20 +71,58 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Strategic Dark Glassmorphism Surfaces */
+/* ENGINORA COMMAND INTERFACE Structural Surfaces & Hairline Architecture */
+.eci-surface {
+  background-color: var(--eci-bg-surface);
+  border: 1px solid var(--eci-border-hairline);
+}
+
+.eci-surface-elevated {
+  background-color: var(--eci-bg-elevated);
+  border: 1px solid var(--eci-border-strong);
+  box-shadow: 0 14px 32px -16px rgba(2, 6, 23, 0.85);
+}
+
+.eci-surface-inset {
+  background-color: var(--eci-bg-inset);
+  border: 1px solid var(--eci-border-hairline);
+}
+
+.eci-hairline {
+  border-color: var(--eci-border-hairline);
+}
+
+.eci-hairline-b {
+  border-bottom: 1px solid var(--eci-border-hairline);
+}
+
+.eci-hairline-t {
+  border-top: 1px solid var(--eci-border-hairline);
+}
+
+.eci-divider-v {
+  width: 1px;
+  background-color: var(--eci-border-hairline);
+  align-self: stretch;
+  flex-shrink: 0;
+}
+
+.eci-tactical-panel {
+  background: linear-gradient(180deg, rgba(15, 29, 53, 0.96), rgba(8, 16, 32, 0.98));
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-right: 3px solid var(--eci-danger);
+}
+
+/* Restrained Backward-Compatible Command Surfaces */
 .glass-panel {
-  background: linear-gradient(155deg, rgba(16, 27, 51, 0.78), rgba(9, 15, 30, 0.72));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  box-shadow: 0 10px 30px -12px rgba(2, 6, 23, 0.7), inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+  background-color: rgba(10, 20, 38, 0.94);
+  border: 1px solid var(--eci-border-hairline);
+  box-shadow: 0 8px 20px -14px rgba(2, 6, 23, 0.85);
 }
 
 .glass-subpanel {
-  background: rgba(8, 15, 30, 0.58);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  background-color: rgba(7, 14, 28, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.12);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -71,23 +137,23 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
-/* Custom sleek dark scrollbar */
+/* Custom sleek dark tactical scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(6, 13, 26, 0.7);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.45);
-  border-radius: 3px;
+  background: rgba(100, 116, 139, 0.42);
+  border-radius: 2px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(217, 119, 6, 0.65);
+  background: rgba(212, 163, 56, 0.65);
 }
 
 @keyframes coastalBeaconPulse {
@@ -108,15 +174,11 @@
 @keyframes advisorAvatarPop {
   0% {
     opacity: 0.45;
-    transform: scale(0.86) rotate(-2deg);
-  }
-  55% {
-    opacity: 1;
-    transform: scale(1.06) rotate(1deg);
+    transform: scale(0.9);
   }
   100% {
     opacity: 1;
-    transform: scale(1) rotate(0deg);
+    transform: scale(1);
   }
 }
 
@@ -126,7 +188,7 @@
     transform: translateX(110%);
   }
   30% {
-    opacity: 0.75;
+    opacity: 0.65;
   }
   100% {
     opacity: 0;
@@ -145,55 +207,28 @@
   }
 }
 
-@keyframes advisorSmartAura {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.32);
-  }
-  50% {
-    box-shadow: 0 0 18px 2px rgba(251, 191, 36, 0.42);
-  }
-}
-
-@keyframes advisorFreeAura {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.25);
-  }
-  50% {
-    box-shadow: 0 0 14px 2px rgba(56, 189, 248, 0.34);
-  }
-}
-
 .advisor-avatar-pop {
-  animation: advisorAvatarPop 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: advisorAvatarPop 0.2s ease-out;
 }
 
 .advisor-switch-sweep {
-  animation: advisorSwitchSweep 0.85s ease-out forwards;
+  animation: advisorSwitchSweep 0.6s ease-out forwards;
 }
 
 .advisor-bubble-in {
-  animation: advisorBubbleIn 0.32s ease-out;
+  animation: advisorBubbleIn 0.18s ease-out;
 }
 
 .advisor-smart-aura {
-  animation: advisorSmartAura 2.8s ease-in-out infinite;
+  box-shadow: 0 0 0 1px rgba(212, 163, 56, 0.35);
 }
 
 .advisor-free-aura {
-  animation: advisorFreeAura 3.2s ease-in-out infinite;
-}
-
-@keyframes advisorFloatBob {
-  0%, 100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-5px);
-  }
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.35);
 }
 
 .advisor-float-bob {
-  animation: advisorFloatBob 3.2s ease-in-out infinite;
+  transform: translateY(0px);
 }
 
 @keyframes cityCraneSway {

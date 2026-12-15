@@ -522,22 +522,39 @@ export const CityLivingWorldLayer: React.FC<CityLivingWorldLayerProps> = ({
       gCtx.clearRect(0, 0, STAGE_W, STAGE_H);
 
       gCtx.save();
-      const cTL = grid[0][0];
-      const cTR = grid[0][6];
-      const cBR = grid[6][6];
-      const cBL = grid[6][0];
-      gCtx.strokeStyle =
-        nightWeight > 0.5 ? 'rgba(245, 158, 11, 0.28)' : 'rgba(226, 232, 240, 0.22)';
-      gCtx.lineWidth = 2.2;
-      gCtx.setLineDash([12, 8]);
-      gCtx.beginPath();
-      gCtx.moveTo(cTL.u * STAGE_W, cTL.v * STAGE_H);
-      gCtx.lineTo(cTR.u * STAGE_W, cTR.v * STAGE_H);
-      gCtx.lineTo(cBR.u * STAGE_W, cBR.v * STAGE_H);
-      gCtx.lineTo(cBL.u * STAGE_W, cBL.v * STAGE_H);
-      gCtx.closePath();
-      gCtx.stroke();
-      gCtx.setLineDash([]);
+      // Static soft atmospheric mist along the 4 city perimeter boundaries (replaces dashed line)
+      const mistEdgeTone =
+        nightWeight > 0.5
+          ? 'rgba(18, 34, 58, 0.36)'
+          : duskWeight > 0.4
+            ? 'rgba(92, 114, 128, 0.28)'
+            : 'rgba(203, 224, 228, 0.24)';
+      const mistClear =
+        nightWeight > 0.5
+          ? 'rgba(18, 34, 58, 0)'
+          : duskWeight > 0.4
+            ? 'rgba(92, 114, 128, 0)'
+            : 'rgba(203, 224, 228, 0)';
+      const edgeMistSpecs = [
+        [grid[0][0], grid[0][6]],
+        [grid[0][6], grid[6][6]],
+        [grid[6][6], grid[6][0]],
+        [grid[6][0], grid[0][0]],
+      ];
+      for (const [pA, pB] of edgeMistSpecs) {
+        for (let step = 0; step <= 4; step++) {
+          const frac = step / 4;
+          const mx = (pA.u + (pB.u - pA.u) * frac) * STAGE_W;
+          const my = (pA.v + (pB.v - pA.v) * frac) * STAGE_H;
+          const mistGrad = gCtx.createRadialGradient(mx, my, 18, mx, my, 175);
+          mistGrad.addColorStop(0, mistEdgeTone);
+          mistGrad.addColorStop(1, mistClear);
+          gCtx.fillStyle = mistGrad;
+          gCtx.beginPath();
+          gCtx.ellipse(mx, my, 185, 95, 0, 0, Math.PI * 2);
+          gCtx.fill();
+        }
+      }
 
       gCtx.strokeStyle =
         nightWeight > 0.5 ? 'rgba(226, 232, 240, 0.25)' : 'rgba(248, 250, 252, 0.34)';
@@ -569,22 +586,6 @@ export const CityLivingWorldLayer: React.FC<CityLivingWorldLayerProps> = ({
       if (nightWeight > 0.01) {
         gCtx.fillStyle = `rgba(9, 17, 38, ${0.44 * nightWeight})`;
         gCtx.fillRect(0, 0, STAGE_W, STAGE_H);
-      }
-
-      if (!reducedMotion) {
-        for (let c = 0; c < 3; c++) {
-          const prog = ((tSec * 0.016 + c * 0.34) % 1.35) - 0.18;
-          const cx = prog * STAGE_W;
-          const cy = (0.18 + c * 0.28 + Math.sin(tSec * 0.1 + c) * 0.03) * STAGE_H;
-          const cloudGrad = gCtx.createRadialGradient(cx, cy, 40, cx, cy, 340);
-          cloudGrad.addColorStop(0, `rgba(12, 22, 42, ${0.085 - nightWeight * 0.04})`);
-          cloudGrad.addColorStop(0.6, 'rgba(12, 22, 42, 0.03)');
-          cloudGrad.addColorStop(1, 'rgba(12, 22, 42, 0)');
-          gCtx.fillStyle = cloudGrad;
-          gCtx.beginPath();
-          gCtx.ellipse(cx, cy, 340, 155, -0.35, 0, Math.PI * 2);
-          gCtx.fill();
-        }
       }
 
       const lampStrength = Math.max(0.18, duskWeight * 0.65 + nightWeight * 0.95);

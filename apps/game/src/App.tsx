@@ -4,7 +4,6 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import { AdvisorWidget } from './components/AdvisorWidget';
 import {
   AdvisorModalTab,
   BotModal,
@@ -12,6 +11,7 @@ import {
 } from './components/BotAndSettingsModals';
 import { BottomDock } from './components/BottomDock';
 import { BuildCatalogView } from './components/BuildCatalogView';
+import { CommandButton } from './components/PanelPrimitives';
 import { RealisticCityCanvas } from './components/RealisticCityCanvas';
 import { MilitaryView, ResearchView } from './components/MilitaryAndResearchViews';
 import { PlotInspectorPanel } from './components/PlotInspectorPanel';
@@ -1781,7 +1781,7 @@ export default function App() {
   }
 
   return (
-    <div className="eng-shell h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#080F1E] text-slate-100">
+    <div className="eng-shell h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#060D1A] text-slate-100">
       <ThemeRuntimeStyle adminConfig={state.adminConfig} />
 
       {/* Top Bar HUD */}
@@ -1799,6 +1799,10 @@ export default function App() {
           soundFx.play('click', state.soundEnabled);
           setActiveSection('monthly');
         }}
+        onNavigate={(sec) => {
+          soundFx.play('click', state.soundEnabled);
+          setActiveSection(sec);
+        }}
       />
 
       {/* Middle Workspace */}
@@ -1811,6 +1815,7 @@ export default function App() {
             soundFx.play('click', state.soundEnabled);
             setActiveSection(sec);
           }}
+          onOpenSettings={() => setShowSettingsModal(true)}
         />
 
         {/* Active View Content */}
@@ -2010,18 +2015,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Persistent Interactive Advisor Character Widget */}
-          <AdvisorWidget
-            state={state}
-            activeSection={activeSection}
-            now={now}
-            onOpenAdvisorHub={handleOpenAdvisorHub}
-            onRunPlanStep={handleRunSmartCycle}
-            onNavigateAndFocus={handleNavigateAndFocus}
-            onToggleSmartBot={handleToggleSmartBot}
-            onOpenStore={() => setActiveSection('store')}
-          />
-
           {/* Non-blocking Toast Banner */}
           {toast && (
             <div
@@ -2060,11 +2053,11 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl glass-panel border border-rose-500/60 p-5 space-y-4 shadow-2xl text-xs"
+            className="w-full max-w-md rounded-md eci-surface-elevated border border-rose-500/60 p-5 space-y-4 text-xs"
           >
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start justify-between gap-3 pb-3 eci-hairline-b">
               <div className="flex items-center gap-2.5 text-rose-300">
-                <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-400/45 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded bg-rose-500/15 border border-rose-400/45 flex items-center justify-center shrink-0">
                   <ShieldAlert className="w-5 h-5" />
                 </div>
                 <div>
@@ -2079,14 +2072,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShieldConfirmAttack(null)}
-                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
+                className="p-1.5 rounded hover:bg-[#152542] text-slate-400 hover:text-white"
                 aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-rose-950/35 border border-rose-500/35 text-slate-200 leading-relaxed flex items-start gap-2">
+            <div className="p-3 rounded bg-rose-950/35 border border-rose-500/35 text-slate-200 leading-relaxed flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
               <span>
                 شنّ هجوم عسكري على مدينة أخرى سيؤدي إلى إلغاء درع الحماية الخاص بمدينتك فورًا وبدون أي استرجاع لقيمته من الجواهر. هل تؤكد إرسال الحملة؟
@@ -2094,24 +2087,24 @@ export default function App() {
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
+              <CommandButton
+                variant="secondary"
+                size="md"
                 onClick={() => setShieldConfirmAttack(null)}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
               >
                 تراجع والاحتفاظ بالدرع
-              </button>
-              <button
-                type="button"
+              </CommandButton>
+              <CommandButton
+                variant="danger"
+                size="md"
                 onClick={() => {
                   const target = shieldConfirmAttack;
                   setShieldConfirmAttack(null);
                   executeConfirmedAttack(target.tileId, target.units);
                 }}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold"
               >
                 تأكيد الهجوم وإلغاء الدرع
-              </button>
+              </CommandButton>
             </div>
           </div>
         </div>

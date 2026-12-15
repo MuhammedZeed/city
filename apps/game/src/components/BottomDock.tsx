@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Bot,
   ChevronDown,
+  ChevronLeft,
   ChevronUp,
   Clock,
   Gem,
@@ -17,8 +18,6 @@ import {
   SPECIALIZATIONS,
   SPEEDUP_CARDS_META,
   UNITS_META,
-} from '@enginora/shared';
-import {
   formatDuration,
   formatNumber,
   getCityAttackPower,
@@ -27,8 +26,11 @@ import {
   getMaxResearchSlots,
   getProductionRates,
   isQuestConditionMet,
+  GameState,
+  NavSection,
+  SpeedUpTierId,
 } from '@enginora/shared';
-import { GameState, NavSection, SpeedUpTierId } from '@enginora/shared';
+import { CommandButton } from './PanelPrimitives';
 
 interface BottomDockProps {
   state: GameState;
@@ -52,6 +54,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onSpeedUpMarch,
 }) => {
   const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [desktopMinimized, setDesktopMinimized] = useState(false);
 
   const maxBuild = getMaxBuildSlots(state);
   const maxRes = getMaxResearchSlots(state);
@@ -64,7 +67,6 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     (t) => (state.speedUpCards[t] ?? 0) > 0
   );
 
-  // Pick next unclaimed quest or first claimable quest
   const priorityQuest =
     QUESTS_CATALOG.find(
       (q) => !state.questClaims[q.id] && isQuestConditionMet(state, q.id)
@@ -84,41 +86,41 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
   const panelsContent = (
     <>
-      {/* Panel 1: Active Operations (الأعمال الجارية) */}
-      <div className="p-2.5 sm:p-3 rounded-xl glass-subpanel flex flex-col justify-between min-h-[76px]">
-        <div className="flex items-center justify-between text-xs mb-1.5">
+      {/* Column 1: Active Operations */}
+      <div className="py-1.5 lg:pl-3 flex flex-col justify-between min-h-[52px]">
+        <div className="flex items-center justify-between text-[11px] mb-1">
           <span className="font-bold text-slate-200 flex items-center gap-1.5">
             <Hammer className="w-3.5 h-3.5 text-amber-400" />
             <span>الأعمال الجارية</span>
           </span>
-          <span className="text-[11px] font-num text-slate-400">
-            البناء {state.buildQueue.length}/{maxBuild} · الأبحاث {state.researchQueue.length}/{maxRes}
+          <span className="text-[10px] font-num text-slate-400">
+            بناء {state.buildQueue.length}/{maxBuild} · أبحاث {state.researchQueue.length}/{maxRes}
           </span>
         </div>
 
         {!hasActiveJobs ? (
-          <div className="text-xs text-slate-400 flex items-center justify-between gap-2">
-            <span>لا توجد أعمال بناء أو تحركات جارية حاليًا.</span>
-            <button
-              type="button"
+          <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
+            <span className="truncate">لا توجد أعمال بناء أو تحركات جارية حاليًا.</span>
+            <CommandButton
+              variant="primary"
+              size="xs"
               onClick={() => {
                 setMobileExpanded(false);
                 onNavigate('build');
               }}
-              className="min-h-[34px] px-2.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 hover:text-amber-200 font-semibold whitespace-nowrap"
             >
               ابدأ البناء
-            </button>
+            </CommandButton>
           </div>
         ) : (
-          <div className="space-y-1.5 max-h-24 lg:max-h-16 overflow-y-auto pr-0.5">
+          <div className="space-y-1 max-h-24 lg:max-h-14 overflow-y-auto pr-0.5">
             {state.buildQueue.map((job) => (
               <div
                 key={job.id}
-                className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-2.5 py-1.5 rounded-lg"
+                className="flex items-center justify-between gap-2 text-xs py-1 eci-hairline-b last:border-b-0"
               >
                 <span className="text-slate-200 truncate">
-                  {BUILDINGS_META[job.buildingType].name} (مستوى {job.toLevel})
+                  {BUILDINGS_META[job.buildingType].name} (م {job.toLevel})
                 </span>
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="font-num text-amber-300 flex items-center gap-1">
@@ -126,15 +128,16 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     {formatDuration((job.endsAt - now) / 1000)}
                   </span>
                   {firstAvailableSpeedUp && (
-                    <button
-                      type="button"
+                    <CommandButton
+                      variant="economy"
+                      size="xs"
+                      icon={Zap}
                       onClick={() => onUseSpeedUp(job.id, firstAvailableSpeedUp)}
                       title={`استخدام ${SPEEDUP_CARDS_META[firstAvailableSpeedUp].name}`}
-                      className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[10px] font-bold flex items-center gap-0.5"
+                      className="!min-h-[24px] !px-2 !py-0.5 !text-[10px]"
                     >
-                      <Zap className="w-2.5 h-2.5" />
-                      <span>تسريع</span>
-                    </button>
+                      تسريع
+                    </CommandButton>
                   )}
                 </div>
               </div>
@@ -144,7 +147,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               return (
                 <div
                   key={rq.id}
-                  className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-2.5 py-1.5 rounded-lg"
+                  className="flex items-center justify-between gap-2 text-xs py-1 eci-hairline-b last:border-b-0"
                 >
                   <span className="text-sky-200 truncate">
                     بحث: {tech?.name ?? rq.techId} ({rq.toLevel})
@@ -154,15 +157,16 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                       {formatDuration((rq.endsAt - now) / 1000)}
                     </span>
                     {firstAvailableSpeedUp && onUseSpeedUpResearch && (
-                      <button
-                        type="button"
+                      <CommandButton
+                        variant="economy"
+                        size="xs"
+                        icon={Zap}
                         onClick={() => onUseSpeedUpResearch(rq.id, firstAvailableSpeedUp)}
                         title={`استخدام ${SPEEDUP_CARDS_META[firstAvailableSpeedUp].name}`}
-                        className="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-[10px] font-bold flex items-center gap-0.5"
+                        className="!min-h-[24px] !px-2 !py-0.5 !text-[10px]"
                       >
-                        <Zap className="w-2.5 h-2.5" />
-                        <span>تسريع</span>
-                      </button>
+                        تسريع
+                      </CommandButton>
                     )}
                   </div>
                 </div>
@@ -171,7 +175,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             {state.trainingQueue.map((tq) => (
               <div
                 key={tq.id}
-                className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-2.5 py-1.5 rounded-lg"
+                className="flex items-center justify-between gap-2 text-xs py-1 eci-hairline-b last:border-b-0"
               >
                 <span className="text-emerald-200 truncate">
                   تدريب: {tq.count - tq.completedCount} {UNITS_META[tq.unitType].name}
@@ -181,44 +185,63 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     {formatDuration((tq.endsAt - now) / 1000)}
                   </span>
                   {firstAvailableSpeedUp && onUseSpeedUpTraining && (
-                    <button
-                      type="button"
+                    <CommandButton
+                      variant="economy"
+                      size="xs"
+                      icon={Zap}
                       onClick={() => onUseSpeedUpTraining(tq.id, firstAvailableSpeedUp)}
                       title={`استخدام ${SPEEDUP_CARDS_META[firstAvailableSpeedUp].name}`}
-                      className="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[10px] font-bold flex items-center gap-0.5"
+                      className="!min-h-[24px] !px-2 !py-0.5 !text-[10px]"
                     >
-                      <Zap className="w-2.5 h-2.5" />
-                      <span>تسريع</span>
-                    </button>
+                      تسريع
+                    </CommandButton>
                   )}
                 </div>
               </div>
             ))}
             {state.marches.map((m) => {
-              const endTs = m.phase === 'OUTBOUND' ? m.arrivalAt : m.returnAt;
-              const actionWord = m.mission === 'player_attack' ? 'هجوم نحو' : 'استطلاع نحو';
+              const endTs =
+                m.phase === 'OUTBOUND'
+                  ? m.arrivalAt
+                  : m.phase === 'GATHERING'
+                    ? m.gatherEndsAt ?? m.returnAt
+                    : m.returnAt;
+              const actionWord =
+                m.mission === 'player_attack'
+                  ? 'هجوم نحو'
+                  : m.mission === 'pve_camp'
+                    ? 'غارة على'
+                    : m.mission === 'gather_node'
+                      ? 'حصاد في'
+                      : 'استطلاع نحو';
               return (
                 <div
                   key={m.id}
-                  className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-2.5 py-1.5 rounded-lg"
+                  className="flex items-center justify-between gap-2 text-xs py-1 eci-hairline-b last:border-b-0"
                 >
                   <span className="text-amber-200 truncate">
-                    {m.phase === 'OUTBOUND' ? actionWord : 'عودة من'} {m.targetName}
+                    {m.phase === 'OUTBOUND'
+                      ? actionWord
+                      : m.phase === 'GATHERING'
+                        ? 'جاري الحصاد في'
+                        : 'عودة من'}{' '}
+                    {m.targetName}
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-num text-amber-300">
                       {formatDuration((endTs - now) / 1000)}
                     </span>
                     {onSpeedUpMarch && (
-                      <button
-                        type="button"
+                      <CommandButton
+                        variant="military"
+                        size="xs"
+                        icon={Gem}
                         onClick={() => onSpeedUpMarch(m.id, 1)}
                         title="تسريع المسيرة 1 دقيقة مقابل 50 جوهرة"
-                        className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[10px] font-bold flex items-center gap-0.5"
+                        className="!min-h-[24px] !px-2 !py-0.5 !text-[10px]"
                       >
-                        <Gem className="w-2.5 h-2.5" />
-                        <span>50</span>
-                      </button>
+                        50
+                      </CommandButton>
                     )}
                   </div>
                 </div>
@@ -228,9 +251,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         )}
       </div>
 
-      {/* Panel 2: City Statistics Summary (ملخص المدينة) */}
-      <div className="p-3 rounded-xl glass-subpanel flex flex-col justify-between min-h-[76px]">
-        <div className="flex items-center justify-between text-xs mb-1.5">
+      {/* Column 2: City Summary */}
+      <div className="py-1.5 lg:px-3 lg:border-r lg:border-slate-800/80 flex flex-col justify-between min-h-[52px]">
+        <div className="flex items-center justify-between text-[11px] mb-1">
           <span className="font-bold text-slate-200 flex items-center gap-1.5">
             <Shield className="w-3.5 h-3.5 text-sky-400" />
             <span>ملخص المدينة</span>
@@ -241,41 +264,42 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               setMobileExpanded(false);
               onNavigate('stats');
             }}
-            className="text-[11px] text-sky-300 hover:text-sky-200 font-semibold"
+            className="text-[11px] text-sky-300 hover:text-amber-300 font-semibold inline-flex items-center gap-0.5 transition-colors"
           >
-            التفاصيل ←
+            <span>التفاصيل</span>
+            <ChevronLeft className="w-3 h-3" />
           </button>
         </div>
 
         <div className="grid grid-cols-3 gap-2 text-xs">
           <div>
-            <div className="text-[10px] text-slate-400">الإنتاج/ساعة</div>
-            <div className="font-num font-bold text-emerald-300">
+            <div className="text-[10px] text-slate-500">الإنتاج/س</div>
+            <div className="font-num font-bold text-[#4ADE80] leading-tight">
               +{formatNumber(totalRate)}
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-slate-400">القوة الدفاعية</div>
-            <div className="font-num font-bold text-sky-300">
+            <div className="text-[10px] text-slate-500">الدفاع</div>
+            <div className="font-num font-bold text-sky-300 leading-tight">
               {formatNumber(defPower)}
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-slate-400">التخصص</div>
-            <div className="font-bold text-amber-300 truncate">
+            <div className="text-[10px] text-slate-500">التخصص</div>
+            <div className="font-bold text-amber-300 truncate leading-tight">
               {state.specialization
                 ? SPECIALIZATIONS[state.specialization].name
                 : atkPower > 0
                   ? `هجوم ${atkPower}`
-                  : 'مرحلة التأسيس'}
+                  : 'التأسيس'}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Panel 3: Priority Quest & Bot Guidance (المهمة الحالية) */}
-      <div className="p-3 rounded-xl glass-subpanel flex flex-col justify-between min-h-[76px]">
-        <div className="flex items-center justify-between text-xs mb-1">
+      {/* Column 3: Priority Mission */}
+      <div className="py-1.5 lg:pr-3 lg:border-r lg:border-slate-800/80 flex flex-col justify-between min-h-[52px]">
+        <div className="flex items-center justify-between text-[11px] mb-1">
           <span className="font-bold text-slate-200 flex items-center gap-1.5">
             <Target className="w-3.5 h-3.5 text-amber-400" />
             <span>المهمة التالية</span>
@@ -286,37 +310,38 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               setMobileExpanded(false);
               onNavigate('quests');
             }}
-            className="text-[11px] text-amber-300 hover:text-amber-200 font-semibold"
+            className="text-[11px] text-amber-300 hover:text-amber-200 font-semibold inline-flex items-center gap-0.5 transition-colors"
           >
-            كل المهام ←
+            <span>كل المهام</span>
+            <ChevronLeft className="w-3 h-3" />
           </button>
         </div>
 
         {priorityQuest ? (
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-100 truncate">
+              <div className="text-xs font-semibold text-slate-100 truncate leading-tight">
                 {priorityQuest.title}
               </div>
-              <div className="text-[11px] text-slate-400 truncate">
+              <div className="text-[10px] text-slate-400 truncate leading-tight">
                 {priorityQuest.description}
               </div>
             </div>
             {questReady ? (
-              <button
-                type="button"
+              <CommandButton
+                variant="economy"
+                size="xs"
                 onClick={() => onClaimQuest(priorityQuest.id)}
-                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shrink-0 transition-colors"
               >
-                استلام المكافأة
-              </button>
+                استلام
+              </CommandButton>
             ) : (
-              <Bot className="w-4 h-4 text-blue-400 shrink-0" />
+              <Bot className="w-4 h-4 text-sky-400 shrink-0" />
             )}
           </div>
         ) : (
-          <div className="text-xs text-emerald-300">
-            أنجزت جميع المهام المتاحة حاليًا! تابع تطوير المبنى الرئيسي نحو المرحلة التالية.
+          <div className="text-[11px] text-[#4ADE80] truncate">
+            أنجزت جميع المهام المتاحة حاليًا.
           </div>
         )}
       </div>
@@ -324,30 +349,30 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   );
 
   return (
-    <footer className="w-full bg-[#090F1E]/95 backdrop-blur-md border-t border-slate-800/90 px-2.5 sm:px-5 py-1.5 lg:py-2.5 pb-safe shrink-0 z-30 relative">
+    <footer className="w-full bg-[#060D1A]/98 eci-hairline-t px-2.5 sm:px-4 py-1 pb-safe shrink-0 z-30 relative">
       {/* Mobile & Tablet (< lg): Compact 1-row bar with expandable drawer */}
       <div className="lg:hidden">
         {mobileExpanded && (
           <>
             <div
               onClick={() => setMobileExpanded(false)}
-              className="fixed inset-0 z-30 bg-black/50 backdrop-blur-xs"
+              className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs"
             />
-            <div className="fixed inset-x-2.5 bottom-14 z-40 rounded-2xl glass-panel p-3 space-y-2.5 max-h-[68dvh] overflow-y-auto shadow-2xl">
-              <div className="flex items-center justify-between pb-1 border-b border-slate-800/80">
+            <div className="fixed inset-x-2.5 bottom-12 z-40 rounded-md eci-surface-elevated p-3 space-y-2.5 max-h-[64dvh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-1.5 eci-hairline-b">
                 <span className="text-xs font-bold text-amber-300">
                   لوحة العمليات والملخص السريع
                 </span>
-                <button
-                  type="button"
+                <CommandButton
+                  variant="secondary"
+                  size="xs"
+                  icon={ChevronDown}
                   onClick={() => setMobileExpanded(false)}
-                  className="min-h-[36px] px-2.5 rounded-lg bg-slate-800/80 text-xs text-slate-300 flex items-center gap-1"
                 >
-                  <ChevronDown className="w-4 h-4" />
-                  <span>إغلاق</span>
-                </button>
+                  إغلاق
+                </CommandButton>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 divide-y sm:divide-y-0 divide-slate-800/80">
                 {panelsContent}
               </div>
             </div>
@@ -358,15 +383,15 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           <button
             type="button"
             onClick={() => setMobileExpanded((v) => !v)}
-            className="min-h-[40px] flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-xs text-slate-200 min-w-0 flex-1"
+            className="h-9 flex items-center gap-2 px-2.5 rounded bg-[#0A1426] border border-slate-800 text-xs text-slate-200 min-w-0 flex-1"
           >
-            <Hammer className="w-4 h-4 text-amber-400 shrink-0" />
+            <Hammer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span className="font-bold truncate">
               {hasActiveJobs
                 ? `العمليات الجارية (${activeJobsCount})`
                 : 'ملخص المدينة والعمليات'}
             </span>
-            <span className="hidden xs:inline text-[11px] font-num text-emerald-300 shrink-0">
+            <span className="hidden xs:inline text-[11px] font-num text-[#4ADE80] shrink-0">
               +{formatNumber(totalRate)}/س
             </span>
             {mobileExpanded ? (
@@ -377,28 +402,72 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           </button>
 
           {priorityQuest && questReady ? (
-            <button
-              type="button"
+            <CommandButton
+              variant="economy"
+              size="sm"
+              icon={Target}
               onClick={() => onClaimQuest(priorityQuest.id)}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shrink-0 flex items-center gap-1.5 shadow"
             >
-              <Target className="w-3.5 h-3.5" />
-              <span>استلام مكافأة</span>
-            </button>
+              استلام
+            </CommandButton>
           ) : (
-            <button
-              type="button"
+            <CommandButton
+              variant="primary"
+              size="sm"
               onClick={() => onNavigate('build')}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white text-xs font-bold shrink-0"
             >
               البناء
-            </button>
+            </CommandButton>
           )}
         </div>
       </div>
 
-      {/* Desktop (lg+): Full 3-column dock */}
-      <div className="hidden lg:grid grid-cols-3 gap-3">{panelsContent}</div>
+      {/* Desktop (lg+): Collapsible 3-column hairline-divided command dock */}
+      <div className="hidden lg:block">
+        {desktopMinimized ? (
+          <div className="flex items-center justify-between py-0.5 text-xs">
+            <div className="flex items-center gap-4 text-slate-300">
+              <span className="font-bold text-amber-300 inline-flex items-center gap-1.5">
+                <Hammer className="w-3.5 h-3.5" />
+                العمليات: <span className="font-num">{activeJobsCount}</span>
+              </span>
+              <span className="eci-divider-v h-3.5" />
+              <span className="font-num text-[#4ADE80]">+{formatNumber(totalRate)}/س</span>
+              <span className="eci-divider-v h-3.5" />
+              <span className="font-num text-sky-300">دفاع {formatNumber(defPower)}</span>
+              {priorityQuest && (
+                <>
+                  <span className="eci-divider-v h-3.5" />
+                  <span className="text-slate-400 truncate max-w-xs">
+                    المهمة: {priorityQuest.title}
+                  </span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setDesktopMinimized(false)}
+              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-amber-300 transition-colors"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+              <span>إظهار الشريط</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-start gap-2">
+            <div className="flex-1 grid grid-cols-3 gap-0">{panelsContent}</div>
+            <button
+              type="button"
+              onClick={() => setDesktopMinimized(true)}
+              className="mt-1 p-1 rounded text-slate-500 hover:text-amber-300 hover:bg-[#0F1D35] transition-colors shrink-0"
+              title="تصغير الشريط السفلي لتوسيع الخريطة"
+              aria-label="تصغير الشريط السفلي"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
     </footer>
   );
 };
