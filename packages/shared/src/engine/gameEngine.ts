@@ -330,7 +330,6 @@ export function cloneAdminConfig(cfg: AdminConfig): AdminConfig {
         ...defaultPm.tap,
         ...(pm.tap ?? {}),
         id: 'tap',
-        mode: pm.tap?.mode === 'live' ? 'live' : 'test',
       },
       binance: { ...defaultPm.binance, ...(pm.binance ?? {}), id: 'binance' },
     },
@@ -713,7 +712,6 @@ export function hydrateLoadedState(
                 ...DEFAULT_PAYMENT_METHODS.tap,
                 ...(savedCfg.paymentMethods?.tap ?? {}),
                 id: 'tap',
-                mode: savedCfg.paymentMethods?.tap?.mode === 'live' ? 'live' : 'test',
               },
               binance: {
                 ...DEFAULT_PAYMENT_METHODS.binance,

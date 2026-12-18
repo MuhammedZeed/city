@@ -10,8 +10,8 @@ import {
   GameState,
   OrderProductType,
   PaymentOrder,
-  TapGatewayMode,
   TapGatewaySecretsStatus,
+  TapSecurityLogEntry,
 } from '../types/game';
 
 /**
@@ -33,6 +33,7 @@ export const API_ENDPOINTS = {
   gamePaymentOrders: '/api/game/payment-orders',
   gameTapCharge: '/api/game/tap/charge',
   gameTapVerify: '/api/game/tap/verify',
+  gameTapAttachProof: '/api/game/tap/attach-proof',
   gameMigrateLocal: '/api/game/migrate-local',
   gameReset: '/api/game/reset',
   gameWorldMap: '/api/game/world-map',
@@ -48,6 +49,9 @@ export const API_ENDPOINTS = {
   adminLogout: '/api/admin/logout',
   adminOverview: '/api/admin/overview',
   adminConfig: '/api/admin/config',
+  adminOrderReview: '/api/admin/orders/review',
+  adminTapSecrets: '/api/admin/tap/secrets',
+  adminTapSecretsReveal: '/api/admin/tap/secrets/reveal',
   adminCredentials: '/api/admin/credentials',
   adminBackups: '/api/admin/backups',
   adminBackupRestore: '/api/admin/backups/restore',
@@ -125,7 +129,6 @@ export interface TapChargeCreateResponse {
   ok: true;
   chargeId: string;
   transactionUrl: string;
-  mode: TapGatewayMode;
   order: PaymentOrder;
   revision: number;
   state: GameState;
@@ -138,8 +141,26 @@ export interface TapChargeVerifyResponse {
   chargeId: string;
   chargeStatus: string;
   fulfilled: boolean;
+  requiresManualReview?: boolean;
   alreadyProcessed?: boolean;
   order: PaymentOrder | null;
+  revision: number;
+  state: GameState;
+  adminConfig: AdminConfig;
+  serverTimeUtc: number;
+}
+
+export interface TapAttachProofRequest {
+  orderId?: string;
+  chargeId?: string;
+  receiptId: string;
+  receiptName?: string;
+  transferRef?: string;
+}
+
+export interface TapAttachProofResponse {
+  ok: true;
+  order: PaymentOrder;
   revision: number;
   state: GameState;
   adminConfig: AdminConfig;
@@ -178,11 +199,20 @@ export interface AdminPlayerRecord {
   state: GameState;
 }
 
+export interface TapVaultSavedSummary {
+  secretKeySavedInVault: boolean;
+  webhookSecretSavedInVault: boolean;
+  vaultUpdatedAt: number | null;
+  vaultUpdatedByName: string | null;
+}
+
 export interface AdminOverviewResponse {
   ok: true;
   role: AdminRole;
   adminConfig: AdminConfig;
   tapSecretsStatus?: TapGatewaySecretsStatus;
+  tapVaultSaved?: TapVaultSavedSummary;
+  tapSecurityLogs?: TapSecurityLogEntry[];
   players: AdminPlayerRecord[];
   backups?: AdminBackupSnapshot[];
   serverTimeUtc: number;
@@ -192,6 +222,48 @@ export interface AdminConfigUpdateResponse {
   ok: true;
   adminConfig: AdminConfig;
   tapSecretsStatus?: TapGatewaySecretsStatus;
+  serverTimeUtc: number;
+}
+
+export interface TapVaultSaveRequest {
+  secretKey?: string;
+  webhookSecret?: string;
+}
+
+export interface TapVaultSaveResponse {
+  ok: true;
+  tapSecretsStatus?: TapGatewaySecretsStatus;
+  tapVaultSaved?: TapVaultSavedSummary;
+  tapSecurityLogs?: TapSecurityLogEntry[];
+  serverTimeUtc: number;
+}
+
+export interface TapVaultRevealResponse {
+  ok: true;
+  secretKey: string;
+  webhookSecret: string;
+  updatedAt: number | null;
+  updatedByName: string | null;
+  tapSecretsStatus?: TapGatewaySecretsStatus;
+  tapSecurityLogs?: TapSecurityLogEntry[];
+  serverTimeUtc: number;
+}
+
+export interface AdminOrderReviewRequest {
+  accountId: string;
+  orderId: string;
+  decision: 'approve' | 'reject' | 'refund';
+  note?: string;
+}
+
+export interface AdminOrderReviewResponse {
+  ok: true;
+  accountId: string;
+  orderId: string;
+  decision: 'approve' | 'reject' | 'refund';
+  revision: number;
+  state: GameState;
+  adminConfig: AdminConfig;
   serverTimeUtc: number;
 }
 

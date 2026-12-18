@@ -68,19 +68,33 @@ export type MarketResourceId =
 export type ActivePaymentMethodId = 'tap' | 'binance';
 export type LegacyPaymentMethodId = 'apple_pay' | 'mada' | 'bank_transfer';
 export type PaymentMethodId = ActivePaymentMethodId | LegacyPaymentMethodId;
-export type TapGatewayMode = 'test' | 'live';
 
 export interface TapGatewaySecretsStatus {
-  testSecretConfigured: boolean;
+  vaultEncryptionConfigured: boolean;
+  secretKeySavedInVault: boolean;
+  webhookSecretSavedInVault: boolean;
+  vaultUpdatedAt?: number | null;
+  vaultUpdatedByName?: string | null;
   liveSecretConfigured: boolean;
   webhookSecretConfigured: boolean;
+  matchesWorkerLiveSecret: boolean | null;
+  matchesWorkerWebhookSecret: boolean | null;
+  readyForLivePayments: boolean;
+}
+
+export interface TapSecurityLogEntry {
+  id: string;
+  action: 'save' | 'reveal';
+  actorRole: 'founder' | 'partner';
+  actorName: string;
+  details: string;
+  createdAt: number;
 }
 
 export interface PaymentMethodConfig {
   id: PaymentMethodId;
   enabled: boolean;
   discountPct: number;
-  mode?: TapGatewayMode;
   note?: string;
   bankOrNetwork?: string;
   accountTitle?: string;
@@ -614,7 +628,7 @@ export interface PaymentOrder {
   amountSar: number;
   paymentMethod: PaymentMethodId;
   gatewayProvider?: 'tap';
-  gatewayMode?: TapGatewayMode;
+  gatewayMode?: 'live' | 'test';
   tapChargeId?: string;
   gatewayStatus?: string;
   receiptName?: string;

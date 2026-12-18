@@ -854,7 +854,7 @@ export const PAYMENT_METHODS_META: Record<
     id: 'tap',
     name: 'Tap Payments',
     subtitle:
-      'الدفع الإلكتروني الآمن عبر صفحة Tap (مدى / Apple Pay / البطاقات الائتمانية) بالريال السعودي.',
+      'الدفع الإلكتروني الآمن عبر صفحة Tap بالريال السعودي ثم رفع صورة إثبات الدفع للمراجعة والاعتماد اليدوي.',
     requiresReceipt: false,
   },
   binance: {
@@ -933,7 +933,6 @@ export const DEFAULT_PAYMENT_METHODS: Record<ActivePaymentMethodId, PaymentMetho
     id: 'tap',
     enabled: true,
     discountPct: 0,
-    mode: 'test',
     note: '',
     bankOrNetwork: 'Tap Payments',
     accountTitle: '',
