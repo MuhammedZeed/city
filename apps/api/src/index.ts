@@ -8,7 +8,9 @@ import {
 import {
   AdminRoleType,
   adminResetPlayerPassword,
+  adminReviewPaymentOrderSafely,
   adminSavePlayerState,
+  attachTapProofToPlayerOrder,
   claimPlayerCoopQuest,
   createAdminBackup,
   createPlayerAccount,
@@ -26,16 +28,21 @@ import {
   getPlayerCoopQuestsStatus,
   getPlayerStateWithConfig,
   getServerWorldMapSnapshot,
+  getTapAdminGatewayStatus,
+  getTapVaultSavedSummary,
   initiateTapChargeForPlayer,
   issueEmailCode,
   listAdminBackups,
   listPlayersForAdmin,
+  listTapSecurityLogs,
   migrateLocalStateSafely,
   redactAdminConfigForRole,
   resetPlayerCitySafely,
   resolveSessionByToken,
   restoreServerBackupSafely,
+  revealEncryptedTapVaultSecrets,
   revokeSessionByToken,
+  saveEncryptedTapVaultSecrets,
   savePlayerStateSafely,
   setAdminRoleCredential,
   submitPlayerPaymentOrderSafely,
@@ -47,7 +54,7 @@ import {
 } from './db';
 import { GAME_GRAPHIC_ASSET_KEYS_SET, JsonObject } from './defaults';
 import { EmailEnv, sendOtpEmail } from './email';
-import { TapEnv, getTapSecretsStatus, resolveSafeTapReturnUrl } from './tap';
+import { TapEnv, resolveSafeTapReturnUrl } from './tap';
 
 export interface Env extends EmailEnv, TapEnv {
   DB?: D1Database;
@@ -335,6 +342,7 @@ export default {
             chargeId: verifyRes.chargeId,
             chargeStatus: verifyRes.chargeStatus,
             fulfilled: verifyRes.fulfilled,
+            requiresManualReview: verifyRes.requiresManualReview,
             alreadyProcessed: verifyRes.alreadyProcessed,
           },
           200,
@@ -1131,6 +1139,7 @@ export default {
         path === '/api/game/state' ||
         path === '/api/game/tap/charge' ||
         path === '/api/game/tap/verify' ||
+        path === '/api/game/tap/attach-proof' ||
         path === '/api/game/payment-orders' ||
         path === '/api/game/migrate-local' ||
         path === '/api/game/reset' ||
@@ -1300,7 +1309,6 @@ export default {
               ok: true,
               chargeId: chargeRes.chargeId,
               transactionUrl: chargeRes.transactionUrl,
-              mode: chargeRes.mode,
               order: chargeRes.order,
               revision: chargeRes.revision,
               state: chargeRes.state,
@@ -1348,11 +1356,60 @@ export default {
               chargeId: verifyRes.chargeId,
               chargeStatus: verifyRes.chargeStatus,
               fulfilled: verifyRes.fulfilled,
+              requiresManualReview: verifyRes.requiresManualReview,
               alreadyProcessed: verifyRes.alreadyProcessed,
               order: verifyRes.order,
               revision: verifyRes.revision,
               state: verifyRes.state,
               adminConfig: verifyRes.adminConfig,
+              serverTimeUtc: now,
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        if (path === '/api/game/tap/attach-proof') {
+          if (request.method !== 'POST') {
+            return jsonResponse(
+              { ok: false, error: 'Method Not Allowed' },
+              405,
+              corsHeaders,
+              { Allow: 'POST, OPTIONS' }
+            );
+          }
+          const body = await readJsonBody(request);
+          const receiptId = typeof body?.receiptId === 'string' ? body.receiptId.trim() : '';
+          if (!receiptId) {
+            return jsonResponse(
+              { ok: false, error: 'يرجى رفع صورة إثبات الدفع أولاً.' },
+              400,
+              corsHeaders
+            );
+          }
+          const attachRes = await attachTapProofToPlayerOrder(env.DB, {
+            accountId: session.accountId,
+            orderId: typeof body?.orderId === 'string' ? body.orderId : undefined,
+            chargeId: typeof body?.chargeId === 'string' ? body.chargeId : undefined,
+            receiptId,
+            receiptName: typeof body?.receiptName === 'string' ? body.receiptName : undefined,
+            transferRef: typeof body?.transferRef === 'string' ? body.transferRef : undefined,
+            now,
+          });
+          if (!attachRes.ok) {
+            return jsonResponse(
+              { ok: false, error: attachRes.error },
+              attachRes.status,
+              corsHeaders
+            );
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              order: attachRes.order,
+              revision: attachRes.revision,
+              state: attachRes.state,
+              adminConfig: attachRes.adminConfig,
               serverTimeUtc: now,
             },
             200,
@@ -1692,6 +1749,9 @@ export default {
       if (
         path === '/api/admin/overview' ||
         path === '/api/admin/config' ||
+        path === '/api/admin/orders/review' ||
+        path === '/api/admin/tap/secrets' ||
+        path === '/api/admin/tap/secrets/reveal' ||
         path === '/api/admin/credentials' ||
         path === '/api/admin/backups' ||
         path === '/api/admin/backups/restore' ||
@@ -1725,15 +1785,23 @@ export default {
           const backups =
             role === 'founder' ? await listAdminBackups(env.DB) : undefined;
           const tapSecretsStatus =
-            role === 'founder' || role === 'partner'
-              ? getTapSecretsStatus(env)
+            role === 'founder'
+              ? await getTapAdminGatewayStatus(env.DB, env, data.adminConfig)
               : undefined;
+          const tapVaultSaved =
+            role === 'founder' || role === 'partner'
+              ? await getTapVaultSavedSummary(env.DB)
+              : undefined;
+          const tapSecurityLogs =
+            role === 'founder' ? await listTapSecurityLogs(env.DB, 25) : undefined;
           return jsonResponse(
             {
               ok: true,
               role,
               adminConfig: data.adminConfig,
               ...(tapSecretsStatus ? { tapSecretsStatus } : {}),
+              ...(tapVaultSaved ? { tapVaultSaved } : {}),
+              ...(tapSecurityLogs ? { tapSecurityLogs } : {}),
               players: data.players,
               ...(backups ? { backups } : {}),
               serverTimeUtc: now,
@@ -1778,15 +1846,174 @@ export default {
             now,
             role
           );
+          const tapSecretsStatus =
+            role === 'founder'
+              ? await getTapAdminGatewayStatus(env.DB, env, updated)
+              : undefined;
           return jsonResponse(
             {
               ok: true,
               adminConfig: redactAdminConfigForRole(updated, role),
-              tapSecretsStatus: getTapSecretsStatus(env),
+              ...(tapSecretsStatus ? { tapSecretsStatus } : {}),
               serverTimeUtc: now,
             },
             200,
             corsHeaders
+          );
+        }
+
+        if (path === '/api/admin/orders/review') {
+          if (request.method !== 'POST') {
+            return jsonResponse(
+              { ok: false, error: 'Method Not Allowed' },
+              405,
+              corsHeaders,
+              { Allow: 'POST, OPTIONS' }
+            );
+          }
+          if (role !== 'founder' && role !== 'partner') {
+            return jsonResponse(
+              { ok: false, error: 'مراجعة واعتماد طلبات الدفع متاح لـ أ. محمد و أ. سامي فقط.' },
+              403,
+              corsHeaders
+            );
+          }
+          const body = await readJsonBody(request);
+          const accountId = typeof body?.accountId === 'string' ? body.accountId.trim() : '';
+          const orderId = typeof body?.orderId === 'string' ? body.orderId.trim() : '';
+          const decision = body?.decision;
+          if (
+            !accountId ||
+            !orderId ||
+            (decision !== 'approve' && decision !== 'reject' && decision !== 'refund')
+          ) {
+            return jsonResponse(
+              { ok: false, error: 'بيانات مراجعة الطلب غير صالحة أو غير مكتملة.' },
+              400,
+              corsHeaders
+            );
+          }
+          const reviewRes = await adminReviewPaymentOrderSafely(env.DB, {
+            accountId,
+            orderId,
+            decision,
+            actorRole: role,
+            note: typeof body?.note === 'string' ? body.note : undefined,
+            now,
+          });
+          if (!reviewRes.ok) {
+            return jsonResponse(
+              { ok: false, error: reviewRes.error },
+              reviewRes.status,
+              corsHeaders
+            );
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              accountId: reviewRes.accountId,
+              orderId: reviewRes.orderId,
+              decision: reviewRes.decision,
+              revision: reviewRes.revision,
+              state: reviewRes.state,
+              adminConfig: reviewRes.adminConfig,
+              serverTimeUtc: now,
+            },
+            200,
+            corsHeaders
+          );
+        }
+
+        if (path === '/api/admin/tap/secrets') {
+          if (request.method !== 'POST' && request.method !== 'PUT') {
+            return jsonResponse(
+              { ok: false, error: 'Method Not Allowed' },
+              405,
+              corsHeaders,
+              { Allow: 'POST, PUT, OPTIONS' }
+            );
+          }
+          if (role !== 'founder' && role !== 'partner') {
+            return jsonResponse(
+              { ok: false, error: 'حفظ مفاتيح Tap متاح لحسابات المؤسس والشريك فقط.' },
+              403,
+              corsHeaders
+            );
+          }
+          const body = await readJsonBody(request);
+          const currentCfg = await ensurePlatformConfig(env.DB, now);
+          const saveRes = await saveEncryptedTapVaultSecrets(env.DB, env, {
+            actorRole: role === 'partner' ? 'partner' : 'founder',
+            secretKeyInput: typeof body?.secretKey === 'string' ? body.secretKey : undefined,
+            webhookSecretInput:
+              typeof body?.webhookSecret === 'string' ? body.webhookSecret : undefined,
+            adminConfig: currentCfg,
+            now,
+          });
+          if (!saveRes.ok) {
+            return jsonResponse(
+              { ok: false, error: saveRes.error },
+              saveRes.status,
+              corsHeaders
+            );
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              ...(saveRes.tapSecretsStatus ? { tapSecretsStatus: saveRes.tapSecretsStatus } : {}),
+              ...(saveRes.tapVaultSaved ? { tapVaultSaved: saveRes.tapVaultSaved } : {}),
+              ...(saveRes.tapSecurityLogs ? { tapSecurityLogs: saveRes.tapSecurityLogs } : {}),
+              serverTimeUtc: now,
+            },
+            200,
+            corsHeaders,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        if (path === '/api/admin/tap/secrets/reveal') {
+          if (request.method !== 'GET') {
+            return jsonResponse(
+              { ok: false, error: 'Method Not Allowed' },
+              405,
+              corsHeaders,
+              { Allow: 'GET, OPTIONS' }
+            );
+          }
+          if (role !== 'founder' && role !== 'partner') {
+            return jsonResponse(
+              { ok: false, error: 'عرض وفك تشفير مفاتيح Tap متاح لحسابات المؤسس والشريك فقط.' },
+              403,
+              corsHeaders
+            );
+          }
+          const currentCfg = await ensurePlatformConfig(env.DB, now);
+          const revealRes = await revealEncryptedTapVaultSecrets(env.DB, env, {
+            actorRole: role === 'partner' ? 'partner' : 'founder',
+            now,
+            adminConfig: currentCfg,
+          });
+          if (!revealRes.ok) {
+            return jsonResponse(
+              { ok: false, error: revealRes.error },
+              revealRes.status,
+              corsHeaders
+            );
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              secretKey: revealRes.secretKey,
+              webhookSecret: revealRes.webhookSecret,
+              updatedAt: revealRes.updatedAt,
+              updatedByName: revealRes.updatedByName,
+              ...(revealRes.tapSecretsStatus ? { tapSecretsStatus: revealRes.tapSecretsStatus } : {}),
+              ...(revealRes.tapSecurityLogs ? { tapSecurityLogs: revealRes.tapSecurityLogs } : {}),
+              serverTimeUtc: now,
+            },
+            200,
+            corsHeaders,
+            { 'Cache-Control': 'no-store' }
           );
         }
 

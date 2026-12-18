@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   Archive,
   BarChart3,
+  Check,
   CheckCircle2,
   Coins,
+  Copy,
   CreditCard,
   Download,
   Eye,
@@ -63,8 +65,11 @@ import {
   MarketResourceId,
   PaymentMethodId,
   SpeedUpTierId,
-  TapGatewayMode,
   TapGatewaySecretsStatus,
+  TapSecurityLogEntry,
+  TapVaultRevealResponse,
+  TapVaultSaveRequest,
+  TapVaultSavedSummary,
   TicketAttachment,
   TicketStatus,
 } from "@enginora/shared";
@@ -193,6 +198,10 @@ export const AdminDashboardView: React.FC<{
   adminToken?: string;
   adminConfig: AdminConfig;
   tapSecretsStatus?: TapGatewaySecretsStatus;
+  tapVaultSaved?: TapVaultSavedSummary;
+  tapSecurityLogs?: TapSecurityLogEntry[];
+  onSaveTapVaultSecrets: (payload: TapVaultSaveRequest) => Promise<{ error?: string }>;
+  onRevealTapVaultSecrets: () => Promise<TapVaultRevealResponse | { error: string }>;
   players: AdminPlayerRecord[];
   selectedPlayerId: string;
   onSelectPlayer: (accountId: string) => void;
@@ -269,6 +278,10 @@ export const AdminDashboardView: React.FC<{
   adminToken,
   adminConfig,
   tapSecretsStatus,
+  tapVaultSaved,
+  tapSecurityLogs = [],
+  onSaveTapVaultSecrets,
+  onRevealTapVaultSecrets,
   players,
   selectedPlayerId,
   onSelectPlayer,
@@ -362,6 +375,23 @@ export const AdminDashboardView: React.FC<{
     text: string;
     isError?: boolean;
   } | null>(null);
+  const [tapSecretInput, setTapSecretInput] = useState('');
+  const [tapWebhookInput, setTapWebhookInput] = useState('');
+  const [showTapSecretInput, setShowTapSecretInput] = useState(false);
+  const [showTapWebhookInput, setShowTapWebhookInput] = useState(false);
+  const [savingTapSecrets, setSavingTapSecrets] = useState(false);
+  const [tapSecretsFeedback, setTapSecretsFeedback] = useState<{
+    text: string;
+    isError?: boolean;
+  } | null>(null);
+  const [revealingTapSecrets, setRevealingTapSecrets] = useState(false);
+  const [revealedTapSecrets, setRevealedTapSecrets] = useState<{
+    secretKey: string;
+    webhookSecret: string;
+    updatedAt: number | null;
+    updatedByName: string | null;
+  } | null>(null);
+  const [copiedTapField, setCopiedTapField] = useState<'secret' | 'webhook' | null>(null);
 
   useEffect(() => {
     if (!configDirty) {
@@ -1205,7 +1235,7 @@ export const AdminDashboardView: React.FC<{
                   طلبات الدفع والشحن عبر المنصة ({filteredPaymentOrders.length} / {allPaymentOrders.length})
                 </div>
                 <div className="text-slate-400 mt-0.5">
-                  تظهر طلبات جميع اللاعبين بحالة «قيد المراجعة» ولا يضاف رصيد الجواهر أو الاشتراكات إلا بعد الاعتماد.
+                  تظهر جميع طلبات الدفع (بما فيها Tap Payments وBinance) بحالة «بانتظار المراجعة» ولا تُضاف الجواهر أو يتفعل الاشتراك إلا بعد التحقق والاعتماد اليدوي.
                 </div>
               </div>
               <select
@@ -1214,7 +1244,7 @@ export const AdminDashboardView: React.FC<{
                 className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-950/85 border border-slate-700 text-slate-100 font-bold"
               >
                 <option value="all">كل الحالات</option>
-                <option value="pending">قيد الانتظار</option>
+                <option value="pending">بانتظار المراجعة</option>
                 <option value="approved">المعتمدة</option>
                 <option value="rejected">المرفوضة</option>
                 <option value="refunded">المستردة</option>
@@ -1227,7 +1257,26 @@ export const AdminDashboardView: React.FC<{
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredPaymentOrders.map((ord) => (
+                {filteredPaymentOrders.map((ord) => {
+                  const statusLabel =
+                    ord.status === 'pending'
+                      ? 'بانتظار المراجعة'
+                      : ord.status === 'approved'
+                        ? 'معتمد وتم التنفيذ'
+                        : ord.status === 'rejected'
+                          ? 'مرفوض'
+                          : 'مسترد ماليًا';
+                  const statusClass =
+                    ord.status === 'approved'
+                      ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                      : ord.status === 'rejected'
+                        ? 'bg-rose-500/15 border-rose-400/50 text-rose-300'
+                        : ord.status === 'refunded'
+                          ? 'bg-purple-500/15 border-purple-400/50 text-purple-300'
+                          : 'bg-amber-500/15 border-amber-400/50 text-amber-200';
+                  const hasReceipt = Boolean(ord.receiptId || ord.receiptPreviewUrl);
+
+                  return (
                   <div
                     key={`${ord.ownerAccountId}-${ord.id}`}
                     className="glass-panel p-4 rounded-2xl flex flex-wrap items-center justify-between gap-4"
@@ -1236,13 +1285,30 @@ export const AdminDashboardView: React.FC<{
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-num font-bold text-amber-300">{ord.id}</span>
                         <span className="font-bold text-slate-100">{ord.productTitle}</span>
-                        <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-bold text-sky-300">
-                          {ord.status}
+                        <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${statusClass}`}>
+                          {statusLabel}
                         </span>
+                        {ord.paymentMethod === 'tap' && (
+                          <span
+                            className={`px-2 py-0.5 rounded border text-[10px] font-bold font-num ${
+                              ord.gatewayStatus === 'CAPTURED'
+                                ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300'
+                                : 'bg-sky-950/70 border-sky-500/45 text-sky-200'
+                            }`}
+                          >
+                            {ord.gatewayStatus === 'CAPTURED'
+                              ? 'Tap: مؤكد الدفع (CAPTURED)'
+                              : `Tap: ${ord.gatewayStatus || 'قيد الدفع'}`}
+                          </span>
+                        )}
+                        {ord.paymentMethod === 'tap' && ord.status === 'pending' && !hasReceipt && (
+                          <span className="px-2 py-0.5 rounded border bg-slate-900 border-amber-500/40 text-amber-300 text-[10px] font-bold">
+                            بانتظار رفع إثبات الدفع من اللاعب
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-300 font-num">
-                        اللاعب: {ord.ownerCommander} ({ord.ownerAccountId}) · {getPaymentMethodMeta(ord.paymentMethod).name}
-                        {ord.gatewayMode ? ` (${ord.gatewayMode === 'live' ? 'تشغيل حقيقي' : 'اختبار'})` : ''} ·{' '}
+                        اللاعب: {ord.ownerCommander} ({ord.ownerAccountId}) · {getPaymentMethodMeta(ord.paymentMethod).name} ·{' '}
                         {ord.amountSar} ريال · {formatKsaDateTime(ord.createdAt)}
                         {ord.tapChargeId ? ` · Tap Charge: ${ord.tapChargeId}` : ''}
                         {ord.transferRef ? ` · مرجع: ${ord.transferRef}` : ''}
@@ -1253,7 +1319,7 @@ export const AdminDashboardView: React.FC<{
                       <ReceiptPreviewControl
                         receiptId={ord.receiptId}
                         legacyPreviewUrl={ord.receiptPreviewUrl}
-                        label={`صورة الإيصال (${ord.receiptName || 'مرفق'})`}
+                        label={`إثبات الدفع (${ord.receiptName || 'مرفق'})`}
                         adminToken={adminToken}
                         onOpenLightbox={setReceiptLightbox}
                       />
@@ -1299,7 +1365,8 @@ export const AdminDashboardView: React.FC<{
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2145,7 +2212,7 @@ export const AdminDashboardView: React.FC<{
                       <span>وسائل الدفع المتاحة والخصم المخصص لكل وسيلة</span>
                     </h4>
                     <span className="text-[11px] text-slate-400">
-                      إعداد بوابة Tap Payments (الوضع التجريبي / التشغيل الحقيقي) ونسب الخصم، مع الإبقاء على Binance دون تغيير
+                      إعداد بوابة Tap Payments (التشغيل الحقيقي Live) ومفاتيحها المشفرة ونسب الخصم، مع الإبقاء على Binance دون تغيير
                     </span>
                   </div>
                   {canEditPlatform && (
@@ -2171,7 +2238,6 @@ export const AdminDashboardView: React.FC<{
                       id: mId as PaymentMethodId,
                       enabled: true,
                       discountPct: 0,
-                      mode: mId === 'tap' ? ('test' as TapGatewayMode) : undefined,
                       bankOrNetwork: mId === 'tap' ? 'Tap Payments' : '',
                       accountTitle: '',
                       accountNumber: '',
@@ -2180,7 +2246,6 @@ export const AdminDashboardView: React.FC<{
                       instructions: '',
                     };
                     const pm = configDraft.paymentMethods?.[mId] ?? fallbackPm;
-                    const tapMode: TapGatewayMode = pm.mode === 'live' ? 'live' : 'test';
                     const updatePmField = (
                       field:
                         | 'bankOrNetwork'
@@ -2294,156 +2359,435 @@ export const AdminDashboardView: React.FC<{
 
                         {mId === 'tap' ? (
                           <div className="pt-2.5 border-t border-slate-800/80 space-y-3">
-                            <div className="space-y-1.5">
-                              <div className="text-[11px] font-bold text-sky-300">
-                                وضع التشغيل لبوابة Tap Payments (Charges API — src_all / SAR):
-                              </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <button
-                                  type="button"
-                                  disabled={!canEditPlatform}
-                                  onClick={() =>
-                                    updateConfigDraft((p) => {
-                                      const currentPm = p.paymentMethods?.tap ?? fallbackPm;
-                                      return {
-                                        ...p,
-                                        paymentMethods: {
-                                          ...p.paymentMethods,
-                                          tap: {
-                                            ...currentPm,
-                                            mode: 'test',
-                                          },
-                                        },
-                                      };
-                                    })
-                                  }
-                                  className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
-                                    tapMode === 'test'
-                                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                                      : 'bg-slate-950/75 border-slate-700 text-slate-400 hover:border-slate-600'
-                                  }`}
-                                >
-                                  الوضع التجريبي (Test)
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!canEditPlatform}
-                                  onClick={() =>
-                                    updateConfigDraft((p) => {
-                                      const currentPm = p.paymentMethods?.tap ?? fallbackPm;
-                                      return {
-                                        ...p,
-                                        paymentMethods: {
-                                          ...p.paymentMethods,
-                                          tap: {
-                                            ...currentPm,
-                                            mode: 'live',
-                                          },
-                                        },
-                                      };
-                                    })
-                                  }
-                                  className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
-                                    tapMode === 'live'
-                                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                                      : 'bg-slate-950/75 border-slate-700 text-slate-400 hover:border-slate-600'
-                                  }`}
-                                >
-                                  التشغيل الحقيقي (Live)
-                                </button>
-                              </div>
-                              <div
-                                className={`p-2.5 rounded-lg border text-[10px] leading-relaxed ${
-                                  tapMode === 'live'
-                                    ? 'bg-emerald-950/40 border-emerald-500/45 text-emerald-200'
-                                    : 'bg-amber-950/40 border-amber-500/45 text-amber-200'
-                                }`}
-                              >
-                                {tapMode === 'live'
-                                  ? 'التشغيل الحقيقي (Live) مفعّل حاليًا — تأكد من اكتمال اختبار التكامل التجريبي وجاهزية TAP_LIVE_SECRET_KEY في الخادم.'
-                                  : 'الوضع التجريبي (Test) مفعّل افتراضيًا — لا تنتقل إلى الدفع الحقيقي قبل اختبار التكامل التجريبي والتحقق من Webhook الخادم.'}
-                              </div>
-                            </div>
+                            {/* تمييز واضح بين «المفاتيح محفوظة في لوحة الإدارة» و«المفاتيح مربوطة بالـ Worker» — للمؤسس فقط */}
+                            {isFounder && (
+                              <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                  <span className="font-bold text-slate-100 flex items-center gap-1.5">
+                                    <ShieldCheck className="w-4 h-4 text-sky-300" />
+                                    <span>حالة الربط والتشغيل الحقيقي (Live Only)</span>
+                                  </span>
+                                  {tapSecretsStatus?.readyForLivePayments ? (
+                                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-bold">
+                                      المفاتيح مربوطة بالـ Worker وجاهزة للتشغيل
+                                    </span>
+                                  ) : tapSecretsStatus?.secretKeySavedInVault &&
+                                    !tapSecretsStatus?.liveSecretConfigured ? (
+                                    <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-bold">
+                                      المفاتيح محفوظة في لوحة الإدارة فقط — بانتظار ربطها بالـ Worker
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-400/50 text-rose-200 text-[10px] font-bold">
+                                      غير مربوط بالـ Worker بعد
+                                    </span>
+                                  )}
+                                </div>
 
-                            <div className="p-2.5 rounded-lg bg-slate-950/75 border border-slate-800 space-y-2">
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                                  <Lock className="w-3.5 h-3.5 text-amber-300" />
-                                  <span>حالة مفاتيح Tap السرية (Cloudflare Worker Secrets)</span>
-                                </span>
-                              </div>
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[10px] font-num">
-                                <div className="px-2 py-1.5 rounded bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-1">
-                                  <span className="text-slate-400">Test Secret:</span>
-                                  <span
-                                    className={
-                                      tapSecretsStatus?.testSecretConfigured
-                                        ? 'text-emerald-300 font-bold'
-                                        : 'text-rose-300 font-bold'
-                                    }
-                                  >
-                                    {tapSecretsStatus
-                                      ? tapSecretsStatus.testSecretConfigured
-                                        ? 'مهيأ'
-                                        : 'غير مهيأ'
-                                      : 'على الخادم'}
-                                  </span>
-                                </div>
-                                <div className="px-2 py-1.5 rounded bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-1">
-                                  <span className="text-slate-400">Live Secret:</span>
-                                  <span
-                                    className={
-                                      tapSecretsStatus?.liveSecretConfigured
-                                        ? 'text-emerald-300 font-bold'
-                                        : 'text-amber-300 font-bold'
-                                    }
-                                  >
-                                    {tapSecretsStatus
-                                      ? tapSecretsStatus.liveSecretConfigured
-                                        ? 'مهيأ'
-                                        : 'غير مهيأ'
-                                      : 'على الخادم'}
-                                  </span>
-                                </div>
-                                <div className="px-2 py-1.5 rounded bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-1">
-                                  <span className="text-slate-400">Webhook:</span>
-                                  <span
-                                    className={
-                                      tapSecretsStatus?.webhookSecretConfigured
-                                        ? 'text-emerald-300 font-bold'
-                                        : 'text-slate-300 font-bold'
-                                    }
-                                  >
-                                    {tapSecretsStatus
-                                      ? tapSecretsStatus.webhookSecretConfigured
-                                        ? 'مهيأ'
-                                        : 'التحقق عبر API'
-                                      : 'على الخادم'}
-                                  </span>
-                                </div>
-                              </div>
-                              <div className="text-[10px] text-slate-400 leading-relaxed">
-                                يتم حفظ مفاتيح Tap السرية في Cloudflare Worker Secrets فقط (
-                                <span className="font-num text-slate-300">
-                                  TAP_TEST_SECRET_KEY / TAP_LIVE_SECRET_KEY
-                                </span>
-                                ) ولا تُخزَّن أو تُعرض بعد الحفظ في الواجهة لحماية البوابة.
-                              </div>
-                            </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-num">
+                                  <div className="p-2 rounded bg-slate-900/90 border border-slate-800 space-y-1">
+                                    <div className="text-slate-400 font-bold">1) المفاتيح محفوظة في لوحة الإدارة:</div>
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-slate-300">Tap Secret API Key:</span>
+                                      <span
+                                        className={
+                                          tapSecretsStatus?.secretKeySavedInVault
+                                            ? 'text-emerald-300 font-bold'
+                                            : 'text-rose-300 font-bold'
+                                        }
+                                      >
+                                        {tapSecretsStatus?.secretKeySavedInVault ? 'محفوظة في لوحة الإدارة' : 'غير محفوظة'}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-slate-300">Tap Webhook Secret:</span>
+                                      <span
+                                        className={
+                                          tapSecretsStatus?.webhookSecretSavedInVault
+                                            ? 'text-emerald-300 font-bold'
+                                            : 'text-amber-300 font-bold'
+                                        }
+                                      >
+                                        {tapSecretsStatus?.webhookSecretSavedInVault ? 'محفوظة في لوحة الإدارة' : 'غير محفوظة'}
+                                      </span>
+                                    </div>
+                                    {tapSecretsStatus?.vaultUpdatedAt && (
+                                      <div className="text-[9px] text-slate-400 pt-0.5">
+                                        آخر حفظ: {tapSecretsStatus.vaultUpdatedByName || 'الإدارة'} ·{' '}
+                                        {formatKsaDateTime(tapSecretsStatus.vaultUpdatedAt)}
+                                      </div>
+                                    )}
+                                  </div>
 
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-0.5">
-                                تعليمات إضافية للاعب عند الدفع عبر Tap (اختياري)
-                              </label>
-                              <input
-                                type="text"
-                                disabled={!canEditPlatform}
-                                value={pm.instructions ?? ''}
-                                onChange={(e) => updatePmField('instructions', e.target.value)}
-                                placeholder="مثال: سيتم تحويلك إلى صفحة Tap الآمنة لإتمام الدفع ثم تفعيل الطلب تلقائيًا..."
-                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
-                              />
-                            </div>
+                                  <div className="p-2 rounded bg-slate-900/90 border border-slate-800 space-y-1">
+                                    <div className="text-slate-400 font-bold">2) المفاتيح مربوطة بالـ Worker:</div>
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-slate-300">TAP_LIVE_SECRET_KEY:</span>
+                                      <span
+                                        className={
+                                          tapSecretsStatus?.liveSecretConfigured
+                                            ? 'text-emerald-300 font-bold'
+                                            : 'text-rose-300 font-bold'
+                                        }
+                                      >
+                                        {tapSecretsStatus?.liveSecretConfigured ? 'مربوط بالـ Worker' : 'غير مربوط'}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-slate-300">TAP_WEBHOOK_SECRET:</span>
+                                      <span
+                                        className={
+                                          tapSecretsStatus?.webhookSecretConfigured
+                                            ? 'text-emerald-300 font-bold'
+                                            : 'text-amber-300 font-bold'
+                                        }
+                                      >
+                                        {tapSecretsStatus?.webhookSecretConfigured ? 'مربوط بالـ Worker' : 'غير مربوط'}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-slate-300">TAP_VAULT_ENCRYPTION_KEY:</span>
+                                      <span
+                                        className={
+                                          tapSecretsStatus?.vaultEncryptionConfigured
+                                            ? 'text-emerald-300 font-bold'
+                                            : 'text-rose-300 font-bold'
+                                        }
+                                      >
+                                        {tapSecretsStatus?.vaultEncryptionConfigured ? 'مهيأ' : 'غير مهيأ'}
+                                      </span>
+                                    </div>
+                                    {(tapSecretsStatus?.matchesWorkerLiveSecret === false ||
+                                      tapSecretsStatus?.matchesWorkerWebhookSecret === false) && (
+                                      <div className="text-[9px] text-amber-300 pt-0.5">
+                                        المفاتيح المحفوظة في لوحة الإدارة تختلف عن المربوطة حاليًا في Worker Secrets.
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="text-[10px] text-slate-400 leading-relaxed">
+                                  حفظ المفاتيح هنا يخزنها مشفرة في D1؛ التشغيل الفعلي لبوابة الدفع يعتمد على ربط{' '}
+                                  <span className="font-num text-slate-200">TAP_LIVE_SECRET_KEY</span> و
+                                  <span className="font-num text-slate-200">TAP_WEBHOOK_SECRET</span> داخل Cloudflare Worker Secrets.
+                                </div>
+                              </div>
+                            )}
+
+                            {/* نموذج إدخال وحفظ بيانات Tap (للمؤسس والشريك) */}
+                            {canEditPlatform && (() => {
+                              const hasSecretSaved = Boolean(
+                                tapVaultSaved?.secretKeySavedInVault ??
+                                  tapSecretsStatus?.secretKeySavedInVault
+                              );
+                              const hasWebhookSaved = Boolean(
+                                tapVaultSaved?.webhookSecretSavedInVault ??
+                                  tapSecretsStatus?.webhookSecretSavedInVault
+                              );
+                              return (
+                                <div className="p-3 rounded-lg bg-slate-950/70 border border-sky-500/35 space-y-2.5">
+                                  <div className="text-[11px] font-bold text-sky-300">
+                                    إدخال وحفظ مفاتيح Tap Payments (التشغيل الحقيقي)
+                                  </div>
+
+                                  <div className="space-y-2">
+                                    <div>
+                                      <label className="block text-[10px] text-slate-300 mb-1">
+                                        Tap Secret API Key
+                                      </label>
+                                      <div className="relative">
+                                        <input
+                                          type={showTapSecretInput ? 'text' : 'password'}
+                                          autoComplete="off"
+                                          value={tapSecretInput}
+                                          onChange={(e) => setTapSecretInput(e.target.value)}
+                                          placeholder={
+                                            hasSecretSaved
+                                              ? 'محفوظ مشفرًا — أدخل مفتاحًا جديدًا عند التحديث فقط (sk_live_...)'
+                                              : 'sk_live_...'
+                                          }
+                                          className="w-full min-h-[38px] pl-10 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 font-num text-xs"
+                                          dir="ltr"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowTapSecretInput((v) => !v)}
+                                          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                                          title={showTapSecretInput ? 'إخفاء' : 'إظهار أثناء الإدخال'}
+                                        >
+                                          {showTapSecretInput ? (
+                                            <EyeOff className="w-4 h-4" />
+                                          ) : (
+                                            <Eye className="w-4 h-4" />
+                                          )}
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[10px] text-slate-300 mb-1">
+                                        Tap Webhook Secret / Hash String
+                                      </label>
+                                      <div className="relative">
+                                        <input
+                                          type={showTapWebhookInput ? 'text' : 'password'}
+                                          autoComplete="off"
+                                          value={tapWebhookInput}
+                                          onChange={(e) => setTapWebhookInput(e.target.value)}
+                                          placeholder={
+                                            hasWebhookSaved
+                                              ? 'محفوظ مشفرًا — أدخل قيمة جديدة عند التحديث فقط'
+                                              : 'أدخل Tap Webhook Secret / Hash String...'
+                                          }
+                                          className="w-full min-h-[38px] pl-10 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 font-num text-xs"
+                                          dir="ltr"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowTapWebhookInput((v) => !v)}
+                                          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                                          title={showTapWebhookInput ? 'إخفاء' : 'إظهار أثناء الإدخال'}
+                                        >
+                                          {showTapWebhookInput ? (
+                                            <EyeOff className="w-4 h-4" />
+                                          ) : (
+                                            <Eye className="w-4 h-4" />
+                                          )}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {tapSecretsFeedback && (
+                                    <div
+                                      className={`p-2 rounded-lg border text-[11px] font-semibold ${
+                                        tapSecretsFeedback.isError
+                                          ? 'bg-rose-950/60 border-rose-500/45 text-rose-200'
+                                          : 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
+                                      }`}
+                                    >
+                                      {tapSecretsFeedback.text}
+                                    </div>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    disabled={savingTapSecrets || busyAction}
+                                    onClick={async () => {
+                                      setTapSecretsFeedback(null);
+                                      setSavingTapSecrets(true);
+                                      const res = await onSaveTapVaultSecrets({
+                                        secretKey: tapSecretInput.trim() || undefined,
+                                        webhookSecret: tapWebhookInput.trim() || undefined,
+                                      });
+                                      setSavingTapSecrets(false);
+                                      if (res.error) {
+                                        setTapSecretsFeedback({ text: res.error, isError: true });
+                                      } else {
+                                        setTapSecretInput('');
+                                        setTapWebhookInput('');
+                                        setShowTapSecretInput(false);
+                                        setShowTapWebhookInput(false);
+                                        setRevealedTapSecrets(null);
+                                        setTapSecretsFeedback({
+                                          text: isFounder
+                                            ? 'تم حفظ بيانات Tap مشفرة في خزنة الإدارة. لن تُفعّل المدفوعات الفعلية قبل ربطها في Cloudflare Worker Secrets.'
+                                            : 'تم حفظ وتشفير بيانات Tap بنجاح.',
+                                        });
+                                      }
+                                    }}
+                                    className="w-full min-h-[40px] px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                                  >
+                                    <Lock className="w-3.5 h-3.5" />
+                                    <span>{savingTapSecrets ? 'جارٍ التشفير والحفظ...' : 'حفظ بيانات Tap'}</span>
+                                  </button>
+                                </div>
+                              );
+                            })()}
+
+                            {/* قسم المؤسس والشريك فقط: فك التشفير والعرض والنسخ (+ السجل الأمني للمؤسس فقط) */}
+                            {canEditPlatform && (() => {
+                              const hasSecretSaved = Boolean(
+                                tapVaultSaved?.secretKeySavedInVault ??
+                                  tapSecretsStatus?.secretKeySavedInVault
+                              );
+                              return (
+                              <div className="p-3 rounded-lg bg-amber-950/20 border border-amber-500/40 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
+                                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      {isFounder
+                                        ? 'صلاحية المؤسس: عرض ونسخ المفاتيح المحفوظة'
+                                        : 'عرض ونسخ مفاتيح Tap المحفوظة'}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    {revealedTapSecrets ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setRevealedTapSecrets(null)}
+                                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold inline-flex items-center gap-1"
+                                      >
+                                        <EyeOff className="w-3 h-3" />
+                                        <span>إخفاء المفاتيح</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={revealingTapSecrets || !hasSecretSaved}
+                                        onClick={async () => {
+                                          setTapSecretsFeedback(null);
+                                          setRevealingTapSecrets(true);
+                                          const res = await onRevealTapVaultSecrets();
+                                          setRevealingTapSecrets(false);
+                                          if ('error' in res) {
+                                            setTapSecretsFeedback({ text: res.error, isError: true });
+                                          } else {
+                                            setRevealedTapSecrets({
+                                              secretKey: res.secretKey,
+                                              webhookSecret: res.webhookSecret,
+                                              updatedAt: res.updatedAt,
+                                              updatedByName: res.updatedByName,
+                                            });
+                                          }
+                                        }}
+                                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-slate-950 text-[10px] font-bold inline-flex items-center gap-1.5"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                        <span>
+                                          {revealingTapSecrets
+                                            ? 'جارٍ فك التشفير...'
+                                            : 'عرض المفاتيح المحفوظة كاملة'}
+                                        </span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {revealedTapSecrets && (
+                                  <div className="space-y-2 pt-1">
+                                    <div className="p-2 rounded bg-slate-950 border border-slate-800 space-y-1">
+                                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                                        <span className="text-slate-400 font-bold">
+                                          {isFounder
+                                            ? 'Tap Secret API Key (يُنسخ إلى TAP_LIVE_SECRET_KEY):'
+                                            : 'Tap Secret API Key:'}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            try {
+                                              await navigator.clipboard.writeText(revealedTapSecrets.secretKey);
+                                              setCopiedTapField('secret');
+                                              window.setTimeout(() => setCopiedTapField(null), 2000);
+                                            } catch {
+                                              // Clipboard unavailable
+                                            }
+                                          }}
+                                          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-200 font-bold inline-flex items-center gap-1"
+                                        >
+                                          {copiedTapField === 'secret' ? (
+                                            <>
+                                              <Check className="w-3 h-3 text-emerald-400" />
+                                              <span>نُسخ</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Copy className="w-3 h-3" />
+                                              <span>نسخ</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </div>
+                                      <div
+                                        className="font-num text-[11px] text-emerald-300 break-all select-all"
+                                        dir="ltr"
+                                      >
+                                        {revealedTapSecrets.secretKey || '— غير محفوظ —'}
+                                      </div>
+                                    </div>
+
+                                    <div className="p-2 rounded bg-slate-950 border border-slate-800 space-y-1">
+                                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                                        <span className="text-slate-400 font-bold">
+                                          {isFounder
+                                            ? 'Tap Webhook Secret (يُنسخ إلى TAP_WEBHOOK_SECRET):'
+                                            : 'Tap Webhook Secret / Hash String:'}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          disabled={!revealedTapSecrets.webhookSecret}
+                                          onClick={async () => {
+                                            try {
+                                              await navigator.clipboard.writeText(
+                                                revealedTapSecrets.webhookSecret
+                                              );
+                                              setCopiedTapField('webhook');
+                                              window.setTimeout(() => setCopiedTapField(null), 2000);
+                                            } catch {
+                                              // Clipboard unavailable
+                                            }
+                                          }}
+                                          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-amber-200 font-bold inline-flex items-center gap-1"
+                                        >
+                                          {copiedTapField === 'webhook' ? (
+                                            <>
+                                              <Check className="w-3 h-3 text-emerald-400" />
+                                              <span>نُسخ</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Copy className="w-3 h-3" />
+                                              <span>نسخ</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </div>
+                                      <div
+                                        className="font-num text-[11px] text-sky-300 break-all select-all"
+                                        dir="ltr"
+                                      >
+                                        {revealedTapSecrets.webhookSecret || '— غير محفوظ —'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {isFounder && tapSecurityLogs.length > 0 && (
+                                  <div className="pt-2 border-t border-amber-500/25 space-y-1.5">
+                                    <div className="text-[10px] font-bold text-slate-300">
+                                      السجل الأمني لعمليات حفظ وعرض مفاتيح Tap (بدون أي قيم للمفاتيح):
+                                    </div>
+                                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                                      {tapSecurityLogs.slice(0, 12).map((entry) => (
+                                        <div
+                                          key={entry.id}
+                                          className="px-2 py-1 rounded bg-slate-950/85 border border-slate-800/90 flex flex-wrap items-center justify-between gap-2 text-[10px]"
+                                        >
+                                          <div className="flex items-center gap-1.5 text-slate-200">
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded font-bold text-[9px] ${
+                                                entry.action === 'reveal'
+                                                  ? 'bg-amber-500/20 text-amber-300'
+                                                  : 'bg-sky-500/20 text-sky-300'
+                                              }`}
+                                            >
+                                              {entry.action === 'reveal' ? 'عرض' : 'تحديث'}
+                                            </span>
+                                            <span className="font-bold">{entry.actorName}</span>
+                                            <span className="text-slate-400">— {entry.details}</span>
+                                          </div>
+                                          <span className="font-num text-slate-400">
+                                            {formatKsaDateTime(entry.createdAt)}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                              );
+                            })()}
                           </div>
                         ) : (
                           <div className="pt-2.5 border-t border-slate-800/80 space-y-2">

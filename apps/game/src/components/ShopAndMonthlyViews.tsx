@@ -66,6 +66,22 @@ interface StoreViewProps {
     receiptName?: string,
     receiptPreviewUrl?: string
   ) => Promise<{ error?: string } | void> | { error?: string } | void;
+  pendingTapProof?: {
+    orderId?: string;
+    chargeId: string;
+    productType?: OrderProductType;
+    productTitle?: string;
+    amountSar?: number;
+    chargeStatus?: string;
+  } | null;
+  onDismissPendingTapProof?: () => void;
+  onAttachTapProof?: (payload: {
+    orderId?: string;
+    chargeId?: string;
+    receiptName: string;
+    receiptPreviewUrl: string;
+    transferRef?: string;
+  }) => Promise<{ error?: string }>;
   onBuySpeedUpCard: (tierId: SpeedUpTierId, qty: number) => void;
   onBuyCombatBuff: (kind: 'attack' | 'defense') => void;
   onBuyProtectionShield: (tier: '24h' | '3d' | '7d' | '30d') => void;
@@ -170,6 +186,9 @@ export const StoreView: React.FC<StoreViewProps> = ({
   state,
   now,
   onSubmitPaymentOrder,
+  pendingTapProof = null,
+  onDismissPendingTapProof,
+  onAttachTapProof,
   onBuySpeedUpCard,
   onBuyCombatBuff,
   onBuyProtectionShield,
@@ -185,6 +204,12 @@ export const StoreView: React.FC<StoreViewProps> = ({
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | undefined>(undefined);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [selectedProofOrderId, setSelectedProofOrderId] = useState<string | null>(null);
+  const [proofTransferRef, setProofTransferRef] = useState('');
+  const [proofReceiptName, setProofReceiptName] = useState<string | undefined>(undefined);
+  const [proofReceiptUrl, setProofReceiptUrl] = useState<string | undefined>(undefined);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const [submittingProof, setSubmittingProof] = useState(false);
   const [showPoliciesModal, setShowPoliciesModal] = useState(false);
   const [speedUpQtys, setSpeedUpQtys] = useState<Record<SpeedUpTierId, number>>({
     '1m': 1,
@@ -275,6 +300,95 @@ export const StoreView: React.FC<StoreViewProps> = ({
     }
   };
 
+  const selectedProofOrder = selectedProofOrderId
+    ? state.paymentOrders.find(
+        (o) =>
+          o.id === selectedProofOrderId &&
+          o.status === 'pending' &&
+          (o.paymentMethod === 'tap' || o.gatewayProvider === 'tap')
+      ) ?? null
+    : null;
+
+  const pendingTapRedirectOrder = pendingTapProof
+    ? state.paymentOrders.find(
+        (o) =>
+          (pendingTapProof.orderId && o.id === pendingTapProof.orderId) ||
+          (pendingTapProof.chargeId && o.tapChargeId === pendingTapProof.chargeId)
+      ) ?? null
+    : null;
+
+  const tapOrdersAwaitingProof = state.paymentOrders.filter(
+    (o) =>
+      o.status === 'pending' &&
+      (o.paymentMethod === 'tap' || o.gatewayProvider === 'tap') &&
+      !o.receiptId
+  );
+
+  const activeProofTarget = selectedProofOrder
+    ? {
+        orderId: selectedProofOrder.id,
+        chargeId: selectedProofOrder.tapChargeId ?? '',
+        productTitle: selectedProofOrder.productTitle,
+        amountSar: selectedProofOrder.amountSar,
+        chargeStatus: selectedProofOrder.gatewayStatus,
+      }
+    : pendingTapProof && (!pendingTapRedirectOrder || pendingTapRedirectOrder.status === 'pending')
+      ? {
+          orderId: pendingTapRedirectOrder?.id ?? pendingTapProof.orderId,
+          chargeId: pendingTapProof.chargeId,
+          productTitle: pendingTapRedirectOrder?.productTitle ?? pendingTapProof.productTitle,
+          amountSar: pendingTapRedirectOrder?.amountSar ?? pendingTapProof.amountSar,
+          chargeStatus: pendingTapRedirectOrder?.gatewayStatus ?? pendingTapProof.chargeStatus,
+        }
+      : null;
+
+  const handleProofFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setProofError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    compressReceiptFile(file)
+      .then((out) => {
+        setProofReceiptName(out.name);
+        setProofReceiptUrl(out.dataUrl);
+      })
+      .catch((err: unknown) => {
+        setProofError(
+          err instanceof Error ? err.message : 'تعذر معالجة صورة إثبات الدفع.'
+        );
+      });
+  };
+
+  const submitTapProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeProofTarget || !onAttachTapProof || submittingProof) return;
+    if (!proofReceiptUrl) {
+      setProofError('يرجى اختيار صورة إثبات عملية الدفع عبر Tap Payments أولاً.');
+      return;
+    }
+    setProofError(null);
+    setSubmittingProof(true);
+    try {
+      const res = await onAttachTapProof({
+        orderId: activeProofTarget.orderId,
+        chargeId: activeProofTarget.chargeId || undefined,
+        receiptName: proofReceiptName || 'إثبات دفع Tap Payments',
+        receiptPreviewUrl: proofReceiptUrl,
+        transferRef: proofTransferRef.trim() || undefined,
+      });
+      if (res?.error) {
+        setProofError(res.error);
+        return;
+      }
+      setSelectedProofOrderId(null);
+      setProofTransferRef('');
+      setProofReceiptName(undefined);
+      setProofReceiptUrl(undefined);
+      setProofError(null);
+    } finally {
+      setSubmittingProof(false);
+    }
+  };
+
   const handleProceedConfirm = () => {
     if (!pendingConfirm) return;
     const item = pendingConfirm;
@@ -318,7 +432,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
       case 'refunded':
         return 'ملغى';
       default:
-        return 'قيد المراجعة';
+        return 'بانتظار المراجعة';
     }
   };
 
@@ -433,6 +547,141 @@ export const StoreView: React.FC<StoreViewProps> = ({
         {/* TAB 1: Gem Supply Ledger & Subscriptions */}
         {tab === 'packages' && (
           <div className="flex-1 flex flex-col text-xs">
+            {/* Post-Payment Tap Proof Upload Banner (Opened after Tap redirect or clicking upload) */}
+            {activeProofTarget && onAttachTapProof ? (
+              <form
+                onSubmit={submitTapProof}
+                className="bg-[#0B172C] border-b border-amber-400/60 px-3.5 sm:px-6 py-4 space-y-3.5 text-xs"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-slate-800/90">
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                      <Upload className="w-4 h-4 shrink-0" />
+                      <span>
+                        رفع صورة إثبات الدفع عبر Tap Payments
+                        {activeProofTarget.productTitle
+                          ? ` — ${activeProofTarget.productTitle}`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-300 font-num flex flex-wrap items-center gap-2">
+                      {activeProofTarget.orderId && (
+                        <span>رقم الطلب: {activeProofTarget.orderId}</span>
+                      )}
+                      {typeof activeProofTarget.amountSar === 'number' &&
+                        activeProofTarget.amountSar > 0 && (
+                          <span className="text-emerald-300 font-bold">
+                            · المبلغ: {activeProofTarget.amountSar} ريال
+                          </span>
+                        )}
+                      {activeProofTarget.chargeStatus === 'CAPTURED' && (
+                        <span className="text-sky-300 font-bold">
+                          · تم تأكيد السداد لدى Tap
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <CommandButton
+                    variant="secondary"
+                    size="xs"
+                    icon={X}
+                    onClick={() => {
+                      setSelectedProofOrderId(null);
+                      setProofError(null);
+                      onDismissPendingTapProof?.();
+                    }}
+                  >
+                    إغلاق
+                  </CommandButton>
+                </div>
+
+                <p className="text-[11px] text-slate-200 leading-relaxed">
+                  أرفق لقطة شاشة أو إيصال عملية الدفع الناجحة من Tap Payments حتى يصل طلبك إلى لوحة الإدارة بحالة <strong>«بانتظار المراجعة»</strong> ويتم التحقق والاعتماد يدويًا.
+                </p>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-300 mb-1.5">
+                      رقم المرجع / العملية <span className="text-slate-400">(اختياري)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={proofTransferRef}
+                      onChange={(e) => setProofTransferRef(e.target.value)}
+                      placeholder="اختياري — مثل رقم مرجع Tap"
+                      className="w-full min-h-[40px] px-3 py-2 rounded-[3px] bg-[#050B16] border border-slate-700/85 focus:border-amber-400/70 outline-none text-slate-100 font-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 mb-1.5">
+                      صورة إثبات الدفع عبر Tap (مطلوبة) *
+                    </label>
+                    <label className="min-h-[40px] px-3 py-2 rounded-[3px] bg-[#050B16] border border-slate-700/85 hover:border-amber-400 text-slate-200 flex items-center justify-between gap-2 cursor-pointer">
+                      <span className="truncate">
+                        {proofReceiptName ?? 'اختر صورة إثبات الدفع (PNG/JPG/WEBP)...'}
+                      </span>
+                      <Upload className="w-4 h-4 text-amber-300 shrink-0" />
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={handleProofFileChange}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {proofReceiptUrl && (
+                  <div className="flex items-center gap-3 p-2.5 bg-[#071020] border border-slate-800">
+                    <img
+                      src={proofReceiptUrl}
+                      alt="معاينة إثبات Tap"
+                      className="w-14 h-14 rounded-[3px] object-cover border border-slate-700"
+                    />
+                    <div className="text-[11px] text-emerald-300">
+                      الصورة جاهزة للإرسال ({proofReceiptName}) — سيتم تحويل الطلب للمراجعة اليدوية.
+                    </div>
+                  </div>
+                )}
+
+                {proofError && (
+                  <div className="text-rose-400 text-[11px] font-semibold">{proofError}</div>
+                )}
+
+                <CommandButton
+                  type="submit"
+                  variant="economy"
+                  loading={submittingProof}
+                  size="md"
+                  fullWidth
+                  icon={Check}
+                >
+                  {submittingProof
+                    ? 'جارٍ رفع إثبات الدفع وتحديث الطلب...'
+                    : 'إرسال صورة إثبات الدفع للمراجعة'}
+                </CommandButton>
+              </form>
+            ) : tapOrdersAwaitingProof.length > 0 && onAttachTapProof ? (
+              <div className="bg-[#0B172C] border-b border-amber-500/45 px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-amber-200">
+                  <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>
+                    لديك <strong>{tapOrdersAwaitingProof.length}</strong> طلب عبر Tap Payments بانتظار رفع صورة إثبات الدفع للمراجعة اليدوية ({tapOrdersAwaitingProof[0].productTitle}).
+                  </span>
+                </div>
+                <CommandButton
+                  variant="economy"
+                  size="xs"
+                  icon={Upload}
+                  onClick={() => {
+                    setProofError(null);
+                    setSelectedProofOrderId(tapOrdersAwaitingProof[0].id);
+                  }}
+                >
+                  رفع إثبات الدفع الآن
+                </CommandButton>
+              </div>
+            ) : null}
             {/* Horizontal Package Tier Classification Rail */}
             <div
               role="tablist"
@@ -822,9 +1071,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       const detailLabel =
                         mId === 'tap'
                           ? cfg?.instructions?.trim() ||
-                            (cfg?.mode === 'live'
-                              ? 'مدى · Apple Pay · البطاقات (تشغيل مباشر)'
-                              : 'مدى · Apple Pay · البطاقات (الوضع التجريبي)')
+                            'مدى · Apple Pay · البطاقات (دفع إلكتروني مباشر SAR)'
                           : cfg?.bankOrNetwork?.trim() ||
                             cfg?.accountTitle?.trim() ||
                             cfg?.accountNumber?.trim() ||
@@ -876,8 +1123,8 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       )}
                       <span>
                         {activePayMethod === 'tap'
-                          ? '· التفعيل تلقائي فور التحقق من الدفع'
-                          : '· الحالة الابتدائية: قيد المراجعة'}
+                          ? '· بعد الدفع يتم رفع صورة الإثبات وتدخل حالة «بانتظار المراجعة»'
+                          : '· الحالة الابتدائية: بانتظار المراجعة'}
                       </span>
                     </div>
                   </div>
@@ -1062,32 +1309,60 @@ export const StoreView: React.FC<StoreViewProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-slate-800/75 border-b border-slate-800/80">
-                {state.paymentOrders.map((ord, i) => (
-                  <div
-                    key={ord.id}
-                    className="px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#091529]"
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <span className="font-num text-[11px] text-slate-500 font-bold pt-0.5 w-5 shrink-0">
-                        {String(i + 1).padStart(2, '0')}
-                      </span>
-                      <div className="space-y-0.5 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-num font-bold text-slate-300">{ord.id}</span>
-                          <span className="font-bold text-slate-100">{ord.productTitle}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-400 font-num">
-                          {getPaymentMethodMeta(ord.paymentMethod).name} · {ord.amountSar} ريال ·{' '}
-                          {formatKsaDateTime(ord.createdAt)}
-                          {ord.note ? ` · ${ord.note}` : ''}
+                {state.paymentOrders.map((ord, i) => {
+                  const isTapPending =
+                    ord.status === 'pending' &&
+                    (ord.paymentMethod === 'tap' || ord.gatewayProvider === 'tap');
+                  return (
+                    <div
+                      key={ord.id}
+                      className="px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#091529]"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className="font-num text-[11px] text-slate-500 font-bold pt-0.5 w-5 shrink-0">
+                          {String(i + 1).padStart(2, '0')}
+                        </span>
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-num font-bold text-slate-300">{ord.id}</span>
+                            <span className="font-bold text-slate-100">{ord.productTitle}</span>
+                            {isTapPending && ord.receiptId && (
+                              <span className="text-[10px] font-bold text-emerald-300">
+                                · تم إرفاق الإثبات
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-num">
+                            {getPaymentMethodMeta(ord.paymentMethod).name} · {ord.amountSar} ريال ·{' '}
+                            {formatKsaDateTime(ord.createdAt)}
+                            {ord.note ? ` · ${ord.note}` : ''}
+                          </div>
                         </div>
                       </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {isTapPending && onAttachTapProof && (
+                          <CommandButton
+                            variant={ord.receiptId ? 'secondary' : 'economy'}
+                            size="xs"
+                            icon={Upload}
+                            onClick={() => {
+                              setProofError(null);
+                              setProofReceiptName(undefined);
+                              setProofReceiptUrl(undefined);
+                              setProofTransferRef(ord.transferRef ?? '');
+                              setSelectedProofOrderId(ord.id);
+                            }}
+                          >
+                            {ord.receiptId ? 'تحديث الإثبات' : 'رفع إثبات الدفع'}
+                          </CommandButton>
+                        )}
+                        <CommandStatusTag tone={orderStatusTone(ord.status)}>
+                          {orderStatusLabel(ord.status)}
+                        </CommandStatusTag>
+                      </div>
                     </div>
-                    <CommandStatusTag tone={orderStatusTone(ord.status)}>
-                      {orderStatusLabel(ord.status)}
-                    </CommandStatusTag>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

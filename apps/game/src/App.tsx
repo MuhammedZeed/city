@@ -45,6 +45,7 @@ import {
   GameStateSyncResponse,
   MigrateLocalResponse,
   SMART_BOT_PLANS,
+  TapAttachProofResponse,
   TapChargeCreateResponse,
   TapChargeVerifyResponse,
   WorldMapSyncResponse,
@@ -283,6 +284,14 @@ export default function App() {
   const [claimingCoopQuestId, setClaimingCoopQuestId] = useState<string | null>(null);
   const [shieldConfirmAttack, setShieldConfirmAttack] =
     useState<PendingAttackConfirm | null>(null);
+  const [pendingTapProof, setPendingTapProof] = useState<{
+    orderId?: string;
+    chargeId: string;
+    productType?: OrderProductType;
+    productTitle?: string;
+    amountSar?: number;
+    chargeStatus?: string;
+  } | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const stateRef = useRef<GameState>(state);
@@ -547,20 +556,54 @@ export default function App() {
           'EXPIRED',
         ].includes(normalizedStatus);
 
-        if (res.fulfilled || normalizedStatus === 'CAPTURED') {
+        if (res.fulfilled || res.order?.status === 'approved') {
+          setPendingTapProof(null);
           soundFx.play('claim', hydrated.soundEnabled);
           pushToast(
-            'تم تأكيد عملية الدفع عبر Tap Payments وتحديث رصيدك وحسابك بنجاح.',
+            'تمت مراجعة واعتماد طلبك مسبقًا وتحديث رصيدك وحسابك.',
             'success'
           );
         } else if (isFailedStatus) {
+          setPendingTapProof(null);
           soundFx.play('error', hydrated.soundEnabled);
           pushToast('لم تكتمل عملية الدفع عبر Tap Payments.', 'error');
         } else {
-          pushToast(
-            'عملية الدفع عبر Tap قيد التحقق من الخادم وسيتم التحديث فور الاكتمال.',
-            'info'
-          );
+          const matchedOrder =
+            res.order ??
+            hydrated.paymentOrders.find((o) => o.tapChargeId === tapChargeId);
+          const needsProofUpload = !matchedOrder?.receiptId;
+
+          if (needsProofUpload) {
+            setPendingTapProof({
+              orderId: matchedOrder?.id,
+              chargeId: tapChargeId,
+              productType: matchedOrder?.productType,
+              productTitle: matchedOrder?.productTitle,
+              amountSar: matchedOrder?.amountSar,
+              chargeStatus: normalizedStatus,
+            });
+          }
+
+          if (hydrated.registration.status === 'approved') {
+            setActiveSection('store');
+          }
+
+          soundFx.play('click', hydrated.soundEnabled);
+          if (normalizedStatus === 'CAPTURED') {
+            pushToast(
+              needsProofUpload
+                ? 'تم الدفع عبر Tap Payments — يرجى رفع صورة إثبات العملية الآن لتصل للإدارة بحالة «بانتظار المراجعة».'
+                : 'تم تأكيد الدفع وإرفاق الإثبات — طلبك الآن «بانتظار المراجعة» والاعتماد اليدوي.',
+              'info'
+            );
+          } else {
+            pushToast(
+              needsProofUpload
+                ? 'عملية Tap قيد التحقق — يمكنك رفع صورة إثبات الدفع الآن ليظهر الطلب «بانتظار المراجعة».'
+                : 'عملية Tap قيد التحقق والمراجعة اليدوية من الإدارة.',
+              'info'
+            );
+          }
         }
       } catch (err) {
         if (cancelled) return;
@@ -1371,6 +1414,82 @@ export default function App() {
     return {};
   };
 
+  const handleAttachTapProof = async (params: {
+    orderId?: string;
+    chargeId?: string;
+    receiptName: string;
+    receiptPreviewUrl: string;
+    transferRef?: string;
+  }): Promise<{ error?: string }> => {
+    const token = authTokenRef.current;
+    if (!token) {
+      const errMsg = 'يرجى تسجيل الدخول بحسابك أولاً لإرفاق إثبات الدفع.';
+      soundFx.play('error', stateRef.current.soundEnabled);
+      pushToast(errMsg, 'error');
+      return { error: errMsg };
+    }
+    if (!params.receiptPreviewUrl || !params.receiptPreviewUrl.startsWith('data:image/')) {
+      return { error: 'يرجى اختيار صورة صالحة لإثبات عملية الدفع عبر Tap Payments.' };
+    }
+
+    const candidateId = newReceiptId();
+    const uploaded = await uploadReceiptImage(
+      token,
+      candidateId,
+      params.receiptPreviewUrl,
+      API_BASE_URL
+    );
+    if (!uploaded) {
+      const errMsg =
+        'تعذر رفع صورة إثبات الدفع إلى الخادم. تأكد من الاتصال وحجم الصورة وحاول مجددًا.';
+      soundFx.play('error', stateRef.current.soundEnabled);
+      pushToast(errMsg, 'error');
+      return { error: errMsg };
+    }
+
+    try {
+      const res = await apiRequest<TapAttachProofResponse>(
+        API_ENDPOINTS.gameTapAttachProof,
+        {
+          method: 'POST',
+          token,
+          baseUrl: API_BASE_URL,
+          body: {
+            orderId: params.orderId,
+            chargeId: params.chargeId,
+            receiptId: candidateId,
+            receiptName: params.receiptName,
+            transferRef: params.transferRef,
+          },
+        }
+      );
+
+      serverRevisionRef.current = res.revision;
+      dirtyRef.current = false;
+      const hydrated = hydrateLoadedState(res.state, res.serverTimeUtc || Date.now());
+      applyStateSync(hydrated);
+      setPendingTapProof(null);
+      soundFx.play('claim', hydrated.soundEnabled);
+      pushToast(
+        'تم رفع صورة إثبات الدفع بنجاح — طلبك الآن بحالة «بانتظار المراجعة» لدى الإدارة.',
+        'success'
+      );
+      return {};
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : 'تعذر إرفاق إثبات الدفع على الخادم حاليًا.';
+      if (err instanceof ApiClientError && err.status === 401) {
+        setPersistedAuthToken(null);
+        dirtyRef.current = false;
+      }
+      soundFx.play('error', stateRef.current.soundEnabled);
+      pushToast(errMsg, 'error');
+      return { error: errMsg };
+    }
+  };
+
   const handleBuySpeedUpCard = (tierId: SpeedUpTierId, qty: number) => {
     const res = buySpeedUpCard(state, tierId, qty, Date.now());
     if (res.error) {
@@ -1938,6 +2057,7 @@ export default function App() {
     setPersistedAuthToken(null);
     setSelectedPlotId(null);
     setPendingBuildType(null);
+    setPendingTapProof(null);
     setActiveSection('city');
     setState((prev) => ({
       ...createInitialState(),
@@ -2005,6 +2125,7 @@ export default function App() {
           onSelectServer={handleSelectServer}
           onRefreshStatus={pullLatestFromServer}
           onLogout={authToken ? handleLogout : undefined}
+          onAttachTapRegistrationProof={handleAttachTapProof}
         />
         {toast && (
           <div
@@ -2228,6 +2349,9 @@ export default function App() {
               <StoreView
                 state={state}
                 now={now}
+                pendingTapProof={pendingTapProof}
+                onDismissPendingTapProof={() => setPendingTapProof(null)}
+                onAttachTapProof={handleAttachTapProof}
                 onSubmitPaymentOrder={handleSubmitPaymentOrder}
                 onBuySpeedUpCard={handleBuySpeedUpCard}
                 onBuyCombatBuff={handleBuyCombatBuff}

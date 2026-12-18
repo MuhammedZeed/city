@@ -29,10 +29,14 @@ import {
 import { EmailPurpose } from './email';
 import {
   TapEnv,
-  TapGatewayMode,
   createTapCharge,
+  decryptTapVaultSecret,
+  encryptTapVaultSecret,
   fetchTapCharge,
+  getTapWorkerSecretsFlags,
   resolveTapSecretKey,
+  resolveVaultEncryptionMasterKey,
+  sha256TapHex,
   verifyTapWebhookHashstring,
 } from './tap';
 
@@ -118,18 +122,12 @@ function normalizeAdminPaymentMethods(
       ),
     };
     if (key === 'tap') {
-      merged.mode =
-        incoming.mode === 'live'
-          ? 'live'
-          : incoming.mode === 'test'
-            ? 'test'
-            : base.mode === 'live'
-              ? 'live'
-              : 'test';
+      delete merged.mode;
       delete merged.secretKey;
       delete merged.testSecretKey;
       delete merged.liveSecretKey;
       delete merged.webhookSecret;
+      delete merged.hashString;
     }
     for (const field of textFields) {
       merged[field] =
@@ -3536,7 +3534,7 @@ interface TapChargeRow {
   account_id: string;
   product_type: 'gem_package' | 'hakim_sub' | 'vip_sub' | 'registration_fee';
   product_id: string;
-  mode: TapGatewayMode;
+  mode: 'live' | 'test';
   amount_sar: number;
   currency: string;
   status: string;
@@ -3562,7 +3560,6 @@ export async function initiateTapChargeForPlayer(
       ok: true;
       chargeId: string;
       transactionUrl: string;
-      mode: TapGatewayMode;
       order: JsonObject;
       revision: number;
       state: JsonObject;
@@ -3583,8 +3580,7 @@ export async function initiateTapChargeForPlayer(
     return { ok: false, status: 400, error: 'بوابة Tap Payments متوقفة حاليًا من الإدارة.' };
   }
 
-  const mode: TapGatewayMode = tapCfg?.mode === 'live' ? 'live' : 'test';
-  const keyRes = resolveTapSecretKey(env, mode);
+  const keyRes = resolveTapSecretKey(env);
   if (!keyRes.ok) {
     return { ok: false, status: keyRes.status, error: keyRes.error };
   }
@@ -3636,7 +3632,6 @@ export async function initiateTapChargeForPlayer(
     accountId: params.accountId,
     productType: params.productType,
     productId: params.productId,
-    mode,
     description: title,
     customerName: player.commander_name,
     customerEmail: player.email,
@@ -3656,7 +3651,7 @@ export async function initiateTapChargeForPlayer(
       `INSERT INTO tap_charges (
          charge_id, order_id, account_id, product_type, product_id,
          mode, amount_sar, currency, status, transaction_url, fulfilled_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SAR', ?, ?, NULL, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, 'live', ?, 'SAR', ?, ?, NULL, ?, ?)`
     )
     .bind(
       chargeId,
@@ -3664,7 +3659,6 @@ export async function initiateTapChargeForPlayer(
       params.accountId,
       params.productType,
       params.productId,
-      mode,
       finalSar,
       chargeStatus,
       tapRes.transactionUrl,
@@ -3711,7 +3705,7 @@ export async function initiateTapChargeForPlayer(
       amountSar: finalSar,
       paymentMethod: 'tap',
       gatewayProvider: 'tap',
-      gatewayMode: mode,
+      gatewayMode: 'live',
       tapChargeId: chargeId,
       gatewayStatus: chargeStatus,
       status: 'pending',
@@ -3748,7 +3742,6 @@ export async function initiateTapChargeForPlayer(
         ok: true,
         chargeId,
         transactionUrl: tapRes.transactionUrl,
-        mode,
         order,
         revision: row.revision + 1,
         state: nextState,
@@ -3790,6 +3783,7 @@ export async function verifyAndFulfillTapCharge(
       chargeId: string;
       chargeStatus: string;
       fulfilled: boolean;
+      requiresManualReview: boolean;
       alreadyProcessed: boolean;
       order: JsonObject | null;
       revision: number;
@@ -3833,6 +3827,7 @@ export async function verifyAndFulfillTapCharge(
 
   const adminConfig = await ensurePlatformConfig(db, params.now);
 
+  // If Admin has already manually approved/fulfilled this Tap charge, return read-only state
   if (chargeRow.fulfilled_at !== null) {
     const loaded = await getPlayerStateWithConfig(db, chargeRow.account_id, params.now);
     const existingOrders = asArray(loaded?.state?.paymentOrders)
@@ -3847,6 +3842,7 @@ export async function verifyAndFulfillTapCharge(
       chargeId: cleanChargeId,
       chargeStatus: chargeRow.status,
       fulfilled: true,
+      requiresManualReview: false,
       alreadyProcessed: true,
       order: matchedOrder,
       revision: loaded?.revision ?? 1,
@@ -3855,7 +3851,7 @@ export async function verifyAndFulfillTapCharge(
     };
   }
 
-  const keyRes = resolveTapSecretKey(env, chargeRow.mode);
+  const keyRes = resolveTapSecretKey(env);
   if (!keyRes.ok) {
     return { ok: false, status: keyRes.status, error: keyRes.error };
   }
@@ -3886,11 +3882,11 @@ export async function verifyAndFulfillTapCharge(
     };
   }
 
-  if (remoteLivemode !== (chargeRow.mode === 'live')) {
+  if (!remoteLivemode) {
     return {
       ok: false,
       status: 400,
-      error: 'عدم تطابق وضع التشغيل بين العملية وبوابة Tap.',
+      error: 'لا يمكن اعتماد عمليات غير حقيقية؛ بوابة الدفع مخصصة للتشغيل الحقيقي (Live) فقط.',
     };
   }
 
@@ -3906,103 +3902,437 @@ export async function verifyAndFulfillTapCharge(
     };
   }
 
-  if (remoteStatus === 'CAPTURED') {
-    const claimRes = await db
-      .prepare(
-        `UPDATE tap_charges
-         SET status = 'CAPTURED', fulfilled_at = ?, updated_at = ?
-         WHERE charge_id = ? AND fulfilled_at IS NULL`
-      )
-      .bind(params.now, params.now, cleanChargeId)
-      .run();
+  // Always update gateway status on tap_charges ONLY — NEVER set fulfilled_at or credit gems automatically
+  await db
+    .prepare('UPDATE tap_charges SET status = ?, updated_at = ? WHERE charge_id = ?')
+    .bind(remoteStatus, params.now, cleanChargeId)
+    .run();
 
-    if (!claimRes.meta || claimRes.meta.changes !== 1) {
-      const loaded = await getPlayerStateWithConfig(db, chargeRow.account_id, params.now);
-      const existingOrders = asArray(loaded?.state?.paymentOrders)
-        .map(asObject)
-        .filter((o): o is JsonObject => Boolean(o));
-      const matchedOrder =
-        existingOrders.find(
-          (o) => o.tapChargeId === cleanChargeId || o.id === chargeRow.order_id
-        ) ?? null;
-      return {
-        ok: true,
-        chargeId: cleanChargeId,
-        chargeStatus: 'CAPTURED',
-        fulfilled: true,
-        alreadyProcessed: true,
-        order: matchedOrder,
-        revision: loaded?.revision ?? 1,
-        state: loaded?.state ?? {},
-        adminConfig: loaded?.adminConfig ?? adminConfig,
+  const tapPaymentRef =
+    remote.reference?.payment || remote.reference?.gateway || cleanChargeId;
+  const isFailed = TAP_TERMINAL_FAILURE_STATUSES.has(remoteStatus);
+  const failureMsg =
+    remote.response?.message || `لم تكتمل عملية الدفع عبر Tap (${remoteStatus})`;
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const player = await findPlayerById(db, chargeRow.account_id);
+    const row = await db
+      .prepare('SELECT * FROM player_states WHERE account_id = ? LIMIT 1')
+      .bind(chargeRow.account_id)
+      .first<PlayerStateRow>();
+    if (!player || !row) break;
+
+    const existingState = JSON.parse(row.state_json) as JsonObject;
+    const existingOrders = asArray(existingState.paymentOrders)
+      .map(asObject)
+      .filter((o): o is JsonObject => Boolean(o && typeof o.id === 'string'));
+
+    let targetOrder = existingOrders.find(
+      (o) => o.tapChargeId === cleanChargeId || o.id === chargeRow.order_id
+    );
+
+    if (!targetOrder) {
+      targetOrder = {
+        id: chargeRow.order_id,
+        accountId: chargeRow.account_id,
+        playerName: player.commander_name,
+        productType: chargeRow.product_type,
+        productId: chargeRow.product_id,
+        productTitle: remote.description || chargeRow.product_id,
+        amountSar: chargeRow.amount_sar,
+        paymentMethod: 'tap',
+        gatewayProvider: 'tap',
+        gatewayMode: 'live',
+        tapChargeId: cleanChargeId,
+        status: 'pending',
+        createdAt: chargeRow.created_at,
       };
     }
 
-    const modeLabel = chargeRow.mode === 'live' ? 'تشغيل فعلي' : 'اختبار';
-    const tapPaymentRef =
-      remote.reference?.payment || remote.reference?.gateway || cleanChargeId;
-
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const player = await findPlayerById(db, chargeRow.account_id);
-      const row = await db
-        .prepare('SELECT * FROM player_states WHERE account_id = ? LIMIT 1')
-        .bind(chargeRow.account_id)
-        .first<PlayerStateRow>();
-      if (!player || !row) {
-        return { ok: false, status: 404, error: 'تعذر العثور على ملف اللاعب لتفعيل الشحن.' };
-      }
-
-      const existingState = JSON.parse(row.state_json) as JsonObject;
-      const existingOrders = asArray(existingState.paymentOrders)
-        .map(asObject)
-        .filter((o): o is JsonObject => Boolean(o && typeof o.id === 'string'));
-
-      let targetOrder = existingOrders.find(
-        (o) => o.tapChargeId === cleanChargeId || o.id === chargeRow.order_id
-      );
-
-      if (!targetOrder) {
-        targetOrder = {
-          id: chargeRow.order_id,
-          accountId: chargeRow.account_id,
-          playerName: player.commander_name,
-          productType: chargeRow.product_type,
-          productId: chargeRow.product_id,
-          productTitle: remote.description || chargeRow.product_id,
-          amountSar: chargeRow.amount_sar,
-          paymentMethod: 'tap',
-          gatewayProvider: 'tap',
-          gatewayMode: chargeRow.mode,
-          tapChargeId: cleanChargeId,
-          status: 'pending',
-          createdAt: chargeRow.created_at,
-        };
-      }
-
-      const updatedOrder: JsonObject = {
+    let nextOrder: JsonObject;
+    if (remoteStatus === 'CAPTURED') {
+      const hasReceipt = Boolean(targetOrder.receiptId || targetOrder.receiptPreviewUrl);
+      nextOrder = {
         ...targetOrder,
         paymentMethod: 'tap',
         gatewayProvider: 'tap',
-        gatewayMode: chargeRow.mode,
+        gatewayMode: 'live',
         tapChargeId: cleanChargeId,
         gatewayStatus: 'CAPTURED',
         transferRef: String(tapPaymentRef).slice(0, 120),
+        // Stay pending until Admin manually verifies Tap settlement & approves
+        ...(targetOrder.status === 'pending'
+          ? {
+              status: 'pending',
+              note: hasReceipt
+                ? 'تم تأكيد السداد لدى Tap وإرفاق إثبات الدفع — بانتظار المراجعة والاعتماد اليدوي'
+                : 'تم الدفع عبر Tap Payments — يرجى رفع صورة إثبات العملية للمراجعة والاعتماد اليدوي',
+            }
+          : {}),
+      };
+    } else if (isFailed && targetOrder.status === 'pending') {
+      nextOrder = {
+        ...targetOrder,
+        gatewayStatus: remoteStatus,
+        status: 'rejected',
+        reviewedAt: params.now,
+        reviewedBy: 'Tap Payments',
+        note: failureMsg,
+      };
+    } else {
+      nextOrder = {
+        ...targetOrder,
+        gatewayStatus: remoteStatus,
+      };
+    }
+
+    const nextOrders = [
+      nextOrder,
+      ...existingOrders.filter(
+        (o) => o.id !== nextOrder.id && o.tapChargeId !== cleanChargeId
+      ),
+    ].slice(0, 100);
+
+    const nextState: JsonObject = {
+      ...existingState,
+      accountId: chargeRow.account_id,
+      adminConfig,
+      paymentOrders: nextOrders,
+    };
+
+    const serialized = JSON.stringify(nextState);
+    if (serialized.length > 1_600_000) {
+      return { ok: false, status: 413, error: 'حجم الحالة يتجاوز الحد المسموح.' };
+    }
+
+    const upd = await db
+      .prepare(
+        `UPDATE player_states
+         SET state_json = ?, version = 3, revision = revision + 1, updated_at = ?
+         WHERE account_id = ? AND revision = ?`
+      )
+      .bind(serialized, params.now, chargeRow.account_id, row.revision)
+      .run();
+
+    if (upd.meta && upd.meta.changes === 1) {
+      return {
+        ok: true,
+        chargeId: cleanChargeId,
+        chargeStatus: remoteStatus,
+        fulfilled: false,
+        requiresManualReview: remoteStatus === 'CAPTURED',
+        alreadyProcessed: false,
+        order: nextOrder,
+        revision: row.revision + 1,
+        state: nextState,
+        adminConfig,
+      };
+    }
+  }
+
+  const loaded = await getPlayerStateWithConfig(db, chargeRow.account_id, params.now);
+  return {
+    ok: true,
+    chargeId: cleanChargeId,
+    chargeStatus: remoteStatus,
+    fulfilled: false,
+    requiresManualReview: remoteStatus === 'CAPTURED',
+    alreadyProcessed: false,
+    order: null,
+    revision: loaded?.revision ?? 1,
+    state: loaded?.state ?? {},
+    adminConfig: loaded?.adminConfig ?? adminConfig,
+  };
+}
+
+export async function attachTapProofToPlayerOrder(
+  db: D1Database,
+  params: {
+    accountId: string;
+    orderId?: string;
+    chargeId?: string;
+    receiptId: string;
+    receiptName?: string;
+    transferRef?: string;
+    now: number;
+  }
+): Promise<
+  | {
+      ok: true;
+      order: JsonObject;
+      revision: number;
+      state: JsonObject;
+      adminConfig: JsonObject;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const cleanReceiptId =
+    typeof params.receiptId === 'string' && /^rcp-[a-f0-9]{16}$/.test(params.receiptId.trim())
+      ? params.receiptId.trim()
+      : '';
+  if (!cleanReceiptId) {
+    return { ok: false, status: 400, error: 'معرّف صورة إثبات الدفع غير صالح.' };
+  }
+
+  const receiptOwner = await db
+    .prepare('SELECT account_id FROM receipts WHERE id = ? LIMIT 1')
+    .bind(cleanReceiptId)
+    .first<{ account_id: string }>();
+  if (!receiptOwner || receiptOwner.account_id !== params.accountId) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'تعذر التحقق من ملكية صورة إثبات الدفع. يرجى إعادة رفع الصورة ثم المحاولة.',
+    };
+  }
+
+  const cleanOrderId = typeof params.orderId === 'string' ? params.orderId.trim() : '';
+  const cleanChargeId = typeof params.chargeId === 'string' ? params.chargeId.trim() : '';
+  if (!cleanOrderId && !cleanChargeId) {
+    return { ok: false, status: 400, error: 'يرجى تحديد الطلب المراد إرفاق إثبات الدفع له.' };
+  }
+
+  const cleanReceiptName =
+    typeof params.receiptName === 'string' && params.receiptName.trim()
+      ? params.receiptName.trim().slice(0, 140)
+      : 'إثبات دفع Tap Payments';
+  const cleanTransferRef =
+    typeof params.transferRef === 'string' ? params.transferRef.trim().slice(0, 120) : '';
+
+  const adminConfig = await ensurePlatformConfig(db, params.now);
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const row = await db
+      .prepare('SELECT * FROM player_states WHERE account_id = ? LIMIT 1')
+      .bind(params.accountId)
+      .first<PlayerStateRow>();
+    if (!row) {
+      return { ok: false, status: 404, error: 'بيانات اللاعب غير موجودة.' };
+    }
+
+    const existingState = JSON.parse(row.state_json) as JsonObject;
+    const existingOrders = asArray(existingState.paymentOrders)
+      .map(asObject)
+      .filter((o): o is JsonObject => Boolean(o && typeof o.id === 'string'));
+
+    const matchedOrder = existingOrders.find((o) => {
+      if (o.paymentMethod !== 'tap' && o.gatewayProvider !== 'tap') return false;
+      if (cleanOrderId && o.id === cleanOrderId) return true;
+      if (cleanChargeId && o.tapChargeId === cleanChargeId) return true;
+      return false;
+    });
+
+    if (!matchedOrder) {
+      return { ok: false, status: 404, error: 'لم يتم العثور على طلب Tap المطلوب.' };
+    }
+
+    if (matchedOrder.status !== 'pending') {
+      return {
+        ok: false,
+        status: 409,
+        error: 'تمت معالجة هذا الطلب مسبقًا ولا يمكن تعديل مرفقاته.',
+      };
+    }
+
+    const updatedOrder: JsonObject = {
+      ...matchedOrder,
+      receiptId: cleanReceiptId,
+      receiptName: cleanReceiptName,
+      ...(cleanTransferRef ? { transferRef: cleanTransferRef } : {}),
+      note:
+        matchedOrder.gatewayStatus === 'CAPTURED'
+          ? 'تم تأكيد السداد لدى Tap وإرفاق إثبات الدفع — بانتظار المراجعة والاعتماد اليدوي'
+          : 'تم إرفاق صورة إثبات الدفع عبر Tap — بانتظار المراجعة والاعتماد اليدوي',
+    };
+
+    const nextOrders = existingOrders.map((o) =>
+      o.id === updatedOrder.id ? updatedOrder : o
+    );
+
+    let nextState: JsonObject = {
+      ...existingState,
+      accountId: params.accountId,
+      adminConfig,
+      paymentOrders: nextOrders,
+    };
+
+    if (updatedOrder.productType === 'registration_fee') {
+      const existingReg = asObject(existingState.registration) ?? {};
+      nextState = {
+        ...nextState,
+        registration: {
+          ...existingReg,
+          paymentMethod: 'tap',
+          receiptId: cleanReceiptId,
+          receiptName: cleanReceiptName,
+          ...(cleanTransferRef ? { transferRef: cleanTransferRef } : {}),
+          submittedAt: Number(existingReg.submittedAt) || params.now,
+        },
+      };
+    }
+
+    const serialized = JSON.stringify(nextState);
+    if (serialized.length > 1_600_000) {
+      return { ok: false, status: 413, error: 'حجم الحالة يتجاوز الحد المسموح.' };
+    }
+
+    const upd = await db
+      .prepare(
+        `UPDATE player_states
+         SET state_json = ?, version = 3, revision = revision + 1, updated_at = ?
+         WHERE account_id = ? AND revision = ?`
+      )
+      .bind(serialized, params.now, params.accountId, row.revision)
+      .run();
+
+    if (upd.meta && upd.meta.changes === 1) {
+      return {
+        ok: true,
+        order: updatedOrder,
+        revision: row.revision + 1,
+        state: nextState,
+        adminConfig,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    status: 409,
+    error: 'حدث تعارض متزامن أثناء حفظ صورة الإثبات، يرجى المحاولة مجددًا.',
+  };
+}
+
+export async function adminReviewPaymentOrderSafely(
+  db: D1Database,
+  params: {
+    accountId: string;
+    orderId: string;
+    decision: 'approve' | 'reject' | 'refund';
+    actorRole: AdminRoleType;
+    note?: string;
+    now: number;
+  }
+): Promise<
+  | {
+      ok: true;
+      accountId: string;
+      orderId: string;
+      decision: 'approve' | 'reject' | 'refund';
+      revision: number;
+      state: JsonObject;
+      adminConfig: JsonObject;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  if (params.actorRole !== 'founder' && params.actorRole !== 'partner') {
+    return {
+      ok: false,
+      status: 403,
+      error: 'صلاحية الاعتماد أو الرفض أو الاسترداد المالي متاحة لـ أ. محمد و أ. سامي فقط.',
+    };
+  }
+
+  await ensureTapChargesTable(db);
+  const reviewerLabel = params.actorRole === 'partner' ? 'أ. سامي' : 'أ. محمد';
+  const cleanNote = typeof params.note === 'string' ? params.note.trim().slice(0, 240) : '';
+  const adminConfig = await ensurePlatformConfig(db, params.now);
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  let tapClaimedThisAttempt = false;
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const player = await findPlayerById(db, params.accountId);
+    const row = await db
+      .prepare('SELECT * FROM player_states WHERE account_id = ? LIMIT 1')
+      .bind(params.accountId)
+      .first<PlayerStateRow>();
+    if (!player || !row) {
+      return { ok: false, status: 404, error: 'الحساب المستهدف غير موجود في قاعدة البيانات.' };
+    }
+
+    const existingState = JSON.parse(row.state_json) as JsonObject;
+    const existingOrders = asArray(existingState.paymentOrders)
+      .map(asObject)
+      .filter((o): o is JsonObject => Boolean(o && typeof o.id === 'string'));
+
+    const order = existingOrders.find((o) => o.id === params.orderId);
+    if (!order) {
+      return { ok: false, status: 404, error: 'طلب الدفع غير موجود.' };
+    }
+
+    const orderMethod = String(order.paymentMethod || '');
+    const productType = String(order.productType || '');
+    const productId = String(order.productId || '');
+    const productTitle = String(order.productTitle || productId);
+    const amountSar = clampNonNegativeFinite(order.amountSar, 0);
+    const tapChargeId =
+      typeof order.tapChargeId === 'string' && order.tapChargeId.trim()
+        ? order.tapChargeId.trim()
+        : '';
+
+    if (params.decision === 'approve') {
+      if (order.status !== 'pending') {
+        return {
+          ok: false,
+          status: 409,
+          error: 'تمت معالجة هذا الطلب مسبقًا ولا يمكن اعتماده مرة أخرى.',
+        };
+      }
+
+      // Atomic idempotency claim on tap_charges so double-clicks or parallel reviews can NEVER double-credit
+      if (tapChargeId && !tapClaimedThisAttempt) {
+        const chargeRow = await db
+          .prepare('SELECT fulfilled_at FROM tap_charges WHERE charge_id = ? LIMIT 1')
+          .bind(tapChargeId)
+          .first<{ fulfilled_at: number | null }>();
+        if (chargeRow) {
+          if (chargeRow.fulfilled_at !== null) {
+            return {
+              ok: false,
+              status: 409,
+              error: 'تم اعتماد وتنفيذ عملية Tap Payments هذه مسبقًا.',
+            };
+          }
+          const claimRes = await db
+            .prepare(
+              `UPDATE tap_charges
+               SET fulfilled_at = ?, updated_at = ?
+               WHERE charge_id = ? AND fulfilled_at IS NULL`
+            )
+            .bind(params.now, params.now, tapChargeId)
+            .run();
+          if (!claimRes.meta || claimRes.meta.changes !== 1) {
+            return {
+              ok: false,
+              status: 409,
+              error: 'تم اعتماد عملية Tap Payments هذه للتو من جلسة أخرى.',
+            };
+          }
+          tapClaimedThisAttempt = true;
+        }
+      }
+
+      const defaultApproveNote =
+        orderMethod === 'tap'
+          ? 'تم التحقق من وصول المبلغ في حساب Tap والاعتماد اليدوي'
+          : 'تمت المطابقة البنكية والاعتماد';
+
+      const updatedOrder: JsonObject = {
+        ...order,
         status: 'approved',
         reviewedAt: params.now,
-        reviewedBy: `Tap Payments (${modeLabel})`,
-        note: `تم التحقق التلقائي والتفعيل عبر Tap Payments (${modeLabel})`,
+        reviewedBy: reviewerLabel,
+        note: cleanNote || defaultApproveNote,
       };
 
-      const nextOrders = [
-        updatedOrder,
-        ...existingOrders.filter(
-          (o) => o.id !== updatedOrder.id && o.tapChargeId !== cleanChargeId
-        ),
-      ].slice(0, 100);
+      const nextOrders = existingOrders.map((o) =>
+        o.id === params.orderId ? updatedOrder : o
+      );
 
       let nextState: JsonObject = {
         ...existingState,
-        accountId: chargeRow.account_id,
+        accountId: params.accountId,
         adminConfig,
         paymentOrders: nextOrders,
         lastAdminSyncAt: params.now,
@@ -4010,15 +4340,17 @@ export async function verifyAndFulfillTapCharge(
 
       let finCategory = 'gem_sales';
       let gemsDelta = 0;
-      const DAY_MS = 24 * 60 * 60 * 1000;
 
-      if (chargeRow.product_type === 'gem_package') {
+      if (productType === 'gem_package') {
         const gemPacks = asArray(adminConfig.gemPackages)
           .map(asObject)
           .filter((p): p is JsonObject => Boolean(p && typeof p.id === 'string'));
-        const pack = gemPacks.find((p) => String(p.id) === chargeRow.product_id);
-        const baseGems = clampNonNegativeFinite(pack?.baseGems, 0);
-        const bonusGems = clampNonNegativeFinite(pack?.bonusGems, 0);
+        const pack = gemPacks.find((p) => String(p.id) === productId);
+        if (!pack) {
+          return { ok: false, status: 400, error: 'تعذر العثور على إعدادات باقة الجواهر المطلوبة.' };
+        }
+        const baseGems = clampNonNegativeFinite(pack.baseGems, 0);
+        const bonusGems = clampNonNegativeFinite(pack.bonusGems, 0);
         const currentLedger = asObject(nextState.gemLedger) ?? {};
         const nextCharged = Number(
           (clampNonNegativeFinite(currentLedger.chargedGems, 0) + baseGems).toFixed(2)
@@ -4042,7 +4374,7 @@ export async function verifyAndFulfillTapCharge(
         };
         gemsDelta = baseGems + bonusGems;
         finCategory = 'gem_sales';
-      } else if (chargeRow.product_type === 'hakim_sub') {
+      } else if (productType === 'hakim_sub') {
         const days = clampNonNegativeFinite(adminConfig.hakimDurationDays, 90);
         const dur = days * DAY_MS;
         const currentHakim = asObject(nextState.hakimSubscription) ?? {};
@@ -4067,7 +4399,7 @@ export async function verifyAndFulfillTapCharge(
           },
         };
         finCategory = 'hakim_subscription';
-      } else if (chargeRow.product_type === 'vip_sub') {
+      } else if (productType === 'vip_sub') {
         const days = clampNonNegativeFinite(adminConfig.vipDurationDays, 30);
         const dur = days * DAY_MS;
         const currentVip = asObject(nextState.vipSubscription) ?? {};
@@ -4083,7 +4415,7 @@ export async function verifyAndFulfillTapCharge(
           },
         };
         finCategory = 'vip_subscription';
-      } else if (chargeRow.product_type === 'registration_fee') {
+      } else if (productType === 'registration_fee') {
         const existingReg = asObject(nextState.registration) ?? {};
         const regNick =
           typeof existingReg.nickname === 'string' && existingReg.nickname.trim()
@@ -4100,15 +4432,14 @@ export async function verifyAndFulfillTapCharge(
           registration: {
             ...existingReg,
             status: 'approved',
-            paymentMethod: 'tap',
             reviewedAt: params.now,
-            reviewedBy: `Tap Payments (${modeLabel})`,
-            reviewNote: `تم سداد رسوم التسجيل والتحقق عبر Tap Payments (${modeLabel})`,
+            reviewedBy: reviewerLabel,
+            reviewNote: cleanNote || 'تمت مراجعة إثبات الدفع وقبول وتفعيل الحساب',
           },
         };
         nextState = await ensureApprovedPlayerCoordsOnServer(
           db,
-          chargeRow.account_id,
+          params.accountId,
           serverId,
           nextState,
           params.now
@@ -4119,24 +4450,24 @@ export async function verifyAndFulfillTapCharge(
       const prevFinLogs = asArray(nextState.financialLogs).slice(0, 199);
       const nextFinEntry: JsonObject = {
         id: `FIN-${params.now}-${generateId('f').slice(-4).toUpperCase()}`,
-        accountId: chargeRow.account_id,
+        accountId: params.accountId,
         category: finCategory,
-        actionType: `تفعيل Tap (${modeLabel}): ${String(updatedOrder.productTitle ?? chargeRow.product_id)}`,
+        actionType: `اعتماد دفع: ${productTitle}`,
         amountGems: gemsDelta,
-        amountSar: chargeRow.amount_sar,
+        amountSar,
         tradePointsDelta: 0,
-        source: 'tap',
-        referenceId: chargeRow.order_id,
+        source: orderMethod || 'tap',
+        referenceId: params.orderId,
         createdAt: params.now,
       };
 
       const prevAuditLogs = asArray(nextState.adminAuditLogs).slice(0, 199);
       const nextAuditEntry: JsonObject = {
         id: `AUD-${params.now}-${generateId('a').slice(-4).toUpperCase()}`,
-        actorRole: 'founder',
-        actorName: 'Tap Payments',
-        action: `تأكيد دفع Tap (${modeLabel})`,
-        details: `${chargeRow.order_id} (${cleanChargeId}) — ${chargeRow.amount_sar} ريال`,
+        actorRole: params.actorRole,
+        actorName: reviewerLabel,
+        action: 'اعتماد طلب دفع',
+        details: `${params.orderId} — ${productTitle} (${amountSar} ريال)`,
         createdAt: params.now,
       };
 
@@ -4151,133 +4482,731 @@ export async function verifyAndFulfillTapCharge(
         return { ok: false, status: 413, error: 'حجم الحالة يتجاوز الحد المسموح.' };
       }
 
-      const stateUpdate = await db
-        .prepare(
-          `UPDATE player_states
-           SET state_json = ?, version = 3, revision = revision + 1, updated_at = ?
-           WHERE account_id = ? AND revision = ?`
-        )
-        .bind(serialized, params.now, chargeRow.account_id, row.revision)
-        .run();
-
-      if (stateUpdate.meta && stateUpdate.meta.changes === 1) {
-        if (chargeRow.product_type === 'registration_fee') {
-          await db
-            .prepare(
-              `UPDATE players
-               SET registration_status = 'approved', updated_at = ?
-               WHERE account_id = ?`
-            )
-            .bind(params.now, chargeRow.account_id)
-            .run();
-        }
-        return {
-          ok: true,
-          chargeId: cleanChargeId,
-          chargeStatus: 'CAPTURED',
-          fulfilled: true,
-          alreadyProcessed: false,
-          order: updatedOrder,
-          revision: row.revision + 1,
-          state: nextState,
-          adminConfig,
-        };
-      }
-    }
-
-    return {
-      ok: false,
-      status: 409,
-      error: 'حدث تعارض مؤقت أثناء تحديث الرصيد بعد الدفع.',
-    };
-  }
-
-  // Non-captured status (either failed/cancelled or still in progress)
-  await db
-    .prepare('UPDATE tap_charges SET status = ?, updated_at = ? WHERE charge_id = ?')
-    .bind(remoteStatus, params.now, cleanChargeId)
-    .run();
-
-  const isFailed = TAP_TERMINAL_FAILURE_STATUSES.has(remoteStatus);
-  const failureMsg =
-    remote.response?.message || `لم تكتمل عملية الدفع عبر Tap (${remoteStatus})`;
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const row = await db
-      .prepare('SELECT * FROM player_states WHERE account_id = ? LIMIT 1')
-      .bind(chargeRow.account_id)
-      .first<PlayerStateRow>();
-    if (!row) break;
-    const existingState = JSON.parse(row.state_json) as JsonObject;
-    const existingOrders = asArray(existingState.paymentOrders)
-      .map(asObject)
-      .filter((o): o is JsonObject => Boolean(o && typeof o.id === 'string'));
-
-    let matchedOrder: JsonObject | null = null;
-    const nextOrders = existingOrders.map((o) => {
-      if (o.tapChargeId === cleanChargeId || o.id === chargeRow.order_id) {
-        matchedOrder = {
-          ...o,
-          gatewayStatus: remoteStatus,
-          ...(isFailed && o.status === 'pending'
-            ? {
-                status: 'rejected',
-                reviewedAt: params.now,
-                reviewedBy: 'Tap Payments',
-                note: failureMsg,
-              }
-            : {}),
-        };
-        return matchedOrder;
-      }
-      return o;
-    });
-
-    if (matchedOrder) {
-      const nextState: JsonObject = {
-        ...existingState,
-        accountId: chargeRow.account_id,
-        adminConfig,
-        paymentOrders: nextOrders,
-      };
-      const serialized = JSON.stringify(nextState);
       const upd = await db
         .prepare(
           `UPDATE player_states
            SET state_json = ?, version = 3, revision = revision + 1, updated_at = ?
            WHERE account_id = ? AND revision = ?`
         )
-        .bind(serialized, params.now, chargeRow.account_id, row.revision)
+        .bind(serialized, params.now, params.accountId, row.revision)
         .run();
+
       if (upd.meta && upd.meta.changes === 1) {
+        if (productType === 'registration_fee') {
+          const nextCommander =
+            typeof nextState.commanderName === 'string' && nextState.commanderName.trim()
+              ? nextState.commanderName.trim()
+              : player.commander_name;
+          await db
+            .prepare(
+              `UPDATE players
+               SET commander_name = ?, registration_status = 'approved', updated_at = ?
+               WHERE account_id = ?`
+            )
+            .bind(nextCommander, params.now, params.accountId)
+            .run();
+        }
+        const roleAdminConfig = redactAdminConfigForRole(adminConfig, params.actorRole);
         return {
           ok: true,
-          chargeId: cleanChargeId,
-          chargeStatus: remoteStatus,
-          fulfilled: false,
-          alreadyProcessed: false,
-          order: matchedOrder,
+          accountId: params.accountId,
+          orderId: params.orderId,
+          decision: 'approve',
           revision: row.revision + 1,
-          state: nextState,
-          adminConfig,
+          state: { ...nextState, adminConfig: roleAdminConfig },
+          adminConfig: roleAdminConfig,
         };
       }
+      continue;
+    }
+
+    if (params.decision === 'reject') {
+      if (order.status !== 'pending') {
+        return {
+          ok: false,
+          status: 409,
+          error: 'يمكن رفض الطلبات التي بانتظار المراجعة فقط.',
+        };
+      }
+
+      const rejectNote = cleanNote || 'مرفوض لعدم مطابقة التحويل أو إثبات الدفع';
+      const updatedOrder: JsonObject = {
+        ...order,
+        status: 'rejected',
+        reviewedAt: params.now,
+        reviewedBy: reviewerLabel,
+        note: rejectNote,
+      };
+      const nextOrders = existingOrders.map((o) =>
+        o.id === params.orderId ? updatedOrder : o
+      );
+
+      let nextState: JsonObject = {
+        ...existingState,
+        accountId: params.accountId,
+        adminConfig,
+        paymentOrders: nextOrders,
+        lastAdminSyncAt: params.now,
+      };
+
+      if (productType === 'registration_fee') {
+        const existingReg = asObject(existingState.registration) ?? {};
+        nextState = {
+          ...nextState,
+          registration: {
+            ...existingReg,
+            status: 'rejected',
+            reviewedAt: params.now,
+            reviewedBy: reviewerLabel,
+            reviewNote: cleanNote || 'مرفوض لعدم مطابقة فاتورة أو إثبات التفعيل',
+          },
+        };
+      }
+
+      const prevAuditLogs = asArray(nextState.adminAuditLogs).slice(0, 199);
+      const nextAuditEntry: JsonObject = {
+        id: `AUD-${params.now}-${generateId('a').slice(-4).toUpperCase()}`,
+        actorRole: params.actorRole,
+        actorName: reviewerLabel,
+        action: 'رفض طلب دفع',
+        details: `${params.orderId} — ${rejectNote}`,
+        createdAt: params.now,
+      };
+      nextState = {
+        ...nextState,
+        adminAuditLogs: [nextAuditEntry, ...prevAuditLogs],
+      };
+
+      const serialized = JSON.stringify(nextState);
+      if (serialized.length > 1_600_000) {
+        return { ok: false, status: 413, error: 'حجم الحالة يتجاوز الحد المسموح.' };
+      }
+
+      const upd = await db
+        .prepare(
+          `UPDATE player_states
+           SET state_json = ?, version = 3, revision = revision + 1, updated_at = ?
+           WHERE account_id = ? AND revision = ?`
+        )
+        .bind(serialized, params.now, params.accountId, row.revision)
+        .run();
+
+      if (upd.meta && upd.meta.changes === 1) {
+        if (productType === 'registration_fee') {
+          await db
+            .prepare(
+              `UPDATE players
+               SET registration_status = 'rejected', updated_at = ?
+               WHERE account_id = ?`
+            )
+            .bind(params.now, params.accountId)
+            .run();
+        }
+        const roleAdminConfig = redactAdminConfigForRole(adminConfig, params.actorRole);
+        return {
+          ok: true,
+          accountId: params.accountId,
+          orderId: params.orderId,
+          decision: 'reject',
+          revision: row.revision + 1,
+          state: { ...nextState, adminConfig: roleAdminConfig },
+          adminConfig: roleAdminConfig,
+        };
+      }
+      continue;
+    }
+
+    // Refund
+    if (order.status !== 'approved') {
+      return {
+        ok: false,
+        status: 409,
+        error: 'الاسترداد المالي متاح للطلبات المعتمدة فقط.',
+      };
+    }
+
+    const updatedOrder: JsonObject = {
+      ...order,
+      status: 'refunded',
+      reviewedAt: params.now,
+      reviewedBy: reviewerLabel,
+      note: cleanNote || 'تم استرداد العملية ماليًا',
+    };
+    const nextOrders = existingOrders.map((o) =>
+      o.id === params.orderId ? updatedOrder : o
+    );
+
+    let nextState: JsonObject = {
+      ...existingState,
+      accountId: params.accountId,
+      adminConfig,
+      paymentOrders: nextOrders,
+      lastAdminSyncAt: params.now,
+    };
+
+    if (productType === 'gem_package') {
+      const gemPacks = asArray(adminConfig.gemPackages)
+        .map(asObject)
+        .filter((p): p is JsonObject => Boolean(p && typeof p.id === 'string'));
+      const pack = gemPacks.find((p) => String(p.id) === productId);
+      if (pack) {
+        const baseGems = clampNonNegativeFinite(pack.baseGems, 0);
+        const bonusGems = clampNonNegativeFinite(pack.bonusGems, 0);
+        const currentLedger = asObject(nextState.gemLedger) ?? {};
+        const curCharged = clampNonNegativeFinite(currentLedger.chargedGems, 0);
+        const curBonus = clampNonNegativeFinite(currentLedger.bonusGems, 0);
+        const curMarket = clampNonNegativeFinite(currentLedger.marketGems, 0);
+        const nextCharged = Number(Math.max(0, curCharged - baseGems).toFixed(2));
+        const nextBonus = Number(Math.max(0, curBonus - bonusGems).toFixed(2));
+        const totalPaid = Number((nextCharged + nextBonus + curMarket).toFixed(2));
+        nextState = {
+          ...nextState,
+          gemLedger: {
+            chargedGems: nextCharged,
+            bonusGems: nextBonus,
+            marketGems: curMarket,
+          },
+          ledger: {
+            ...(asObject(nextState.ledger) ?? {}),
+            paidGems: totalPaid,
+          },
+        };
+      }
+    } else if (productType === 'hakim_sub') {
+      const currentHakim = asObject(nextState.hakimSubscription) ?? {};
+      nextState = {
+        ...nextState,
+        smartBotActive: false,
+        smartBotExpiresAt: null,
+        hakimSubscription: { ...currentHakim, active: false },
+      };
+    } else if (productType === 'registration_fee') {
+      const existingReg = asObject(existingState.registration) ?? {};
+      nextState = {
+        ...nextState,
+        registration: {
+          ...existingReg,
+          status: 'rejected',
+          reviewedAt: params.now,
+          reviewedBy: reviewerLabel,
+          reviewNote: cleanNote || 'تم استرداد رسوم التسجيل',
+        },
+      };
+    } else if (productType === 'vip_sub') {
+      const currentVip = asObject(nextState.vipSubscription) ?? {};
+      nextState = {
+        ...nextState,
+        vipSubscription: { ...currentVip, active: false },
+      };
+    }
+
+    const prevFinLogs = asArray(nextState.financialLogs).slice(0, 199);
+    const nextFinEntry: JsonObject = {
+      id: `FIN-${params.now}-${generateId('f').slice(-4).toUpperCase()}`,
+      accountId: params.accountId,
+      category: 'payment_refund',
+      actionType: `استرداد مالي: ${productTitle}`,
+      amountGems: 0,
+      amountSar: -amountSar,
+      tradePointsDelta: 0,
+      source: orderMethod || 'tap',
+      referenceId: params.orderId,
+      createdAt: params.now,
+    };
+    const prevAuditLogs = asArray(nextState.adminAuditLogs).slice(0, 199);
+    const nextAuditEntry: JsonObject = {
+      id: `AUD-${params.now}-${generateId('a').slice(-4).toUpperCase()}`,
+      actorRole: params.actorRole,
+      actorName: reviewerLabel,
+      action: 'استرداد مالي لطلب دفع',
+      details: `${params.orderId} (${amountSar} ريال)`,
+      createdAt: params.now,
+    };
+    nextState = {
+      ...nextState,
+      financialLogs: [nextFinEntry, ...prevFinLogs],
+      adminAuditLogs: [nextAuditEntry, ...prevAuditLogs],
+    };
+
+    const serialized = JSON.stringify(nextState);
+    if (serialized.length > 1_600_000) {
+      return { ok: false, status: 413, error: 'حجم الحالة يتجاوز الحد المسموح.' };
+    }
+
+    const upd = await db
+      .prepare(
+        `UPDATE player_states
+         SET state_json = ?, version = 3, revision = revision + 1, updated_at = ?
+         WHERE account_id = ? AND revision = ?`
+      )
+      .bind(serialized, params.now, params.accountId, row.revision)
+      .run();
+
+    if (upd.meta && upd.meta.changes === 1) {
+      if (productType === 'registration_fee') {
+        await db
+          .prepare(
+            `UPDATE players
+             SET registration_status = 'rejected', updated_at = ?
+             WHERE account_id = ?`
+          )
+          .bind(params.now, params.accountId)
+          .run();
+      }
+      const roleAdminConfig = redactAdminConfigForRole(adminConfig, params.actorRole);
+      return {
+        ok: true,
+        accountId: params.accountId,
+        orderId: params.orderId,
+        decision: 'refund',
+        revision: row.revision + 1,
+        state: { ...nextState, adminConfig: roleAdminConfig },
+        adminConfig: roleAdminConfig,
+      };
     }
   }
 
-  const loaded = await getPlayerStateWithConfig(db, chargeRow.account_id, params.now);
   return {
-    ok: true,
-    chargeId: cleanChargeId,
-    chargeStatus: remoteStatus,
-    fulfilled: false,
-    alreadyProcessed: false,
-    order: null,
-    revision: loaded?.revision ?? 1,
-    state: loaded?.state ?? {},
-    adminConfig: loaded?.adminConfig ?? adminConfig,
+    ok: false,
+    status: 409,
+    error: 'حدث تعارض متزامن أثناء مراجعة الطلب، يرجى إعادة المحاولة.',
   };
 }
+
+let tapVaultTablesReady = false;
+async function ensureTapVaultTables(db: D1Database): Promise<void> {
+  if (tapVaultTablesReady) return;
+  await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS tap_vault_secrets (
+        id TEXT PRIMARY KEY,
+        secret_key_enc TEXT,
+        webhook_secret_enc TEXT,
+        secret_key_sha256 TEXT,
+        webhook_secret_sha256 TEXT,
+        updated_by_role TEXT NOT NULL CHECK (updated_by_role IN ('founder', 'partner')),
+        updated_by_name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS tap_security_logs (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL CHECK (action IN ('save', 'reveal')),
+        actor_role TEXT NOT NULL CHECK (actor_role IN ('founder', 'partner')),
+        actor_name TEXT NOT NULL,
+        details TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`
+    ),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_tap_security_logs_created ON tap_security_logs(created_at DESC)'
+    ),
+  ]);
+  tapVaultTablesReady = true;
+}
+
+interface TapVaultSecretRow {
+  id: string;
+  secret_key_enc: string | null;
+  webhook_secret_enc: string | null;
+  secret_key_sha256: string | null;
+  webhook_secret_sha256: string | null;
+  updated_by_role: 'founder' | 'partner';
+  updated_by_name: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TapSecurityLogRow {
+  id: string;
+  action: 'save' | 'reveal';
+  actorRole: 'founder' | 'partner';
+  actorName: string;
+  details: string;
+  createdAt: number;
+}
+
+export async function listTapSecurityLogs(
+  db: D1Database,
+  limit = 25
+): Promise<TapSecurityLogRow[]> {
+  await ensureTapVaultTables(db);
+  const res = await db
+    .prepare(
+      `SELECT id, action, actor_role, actor_name, details, created_at
+       FROM tap_security_logs
+       ORDER BY created_at DESC
+       LIMIT ?`
+    )
+    .bind(Math.max(1, Math.min(50, limit)))
+    .all<{
+      id: string;
+      action: 'save' | 'reveal';
+      actor_role: 'founder' | 'partner';
+      actor_name: string;
+      details: string;
+      created_at: number;
+    }>();
+  return (res.results ?? []).map((r) => ({
+    id: r.id,
+    action: r.action,
+    actorRole: r.actor_role,
+    actorName: r.actor_name,
+    details: r.details,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function getTapVaultSavedSummary(
+  db: D1Database
+): Promise<{
+  secretKeySavedInVault: boolean;
+  webhookSecretSavedInVault: boolean;
+  vaultUpdatedAt: number | null;
+  vaultUpdatedByName: string | null;
+}> {
+  await ensureTapVaultTables(db);
+  const vaultRow = await db
+    .prepare('SELECT secret_key_enc, webhook_secret_enc, updated_at, updated_by_name FROM tap_vault_secrets WHERE id = ? LIMIT 1')
+    .bind('default')
+    .first<{
+      secret_key_enc: string | null;
+      webhook_secret_enc: string | null;
+      updated_at: number;
+      updated_by_name: string;
+    }>();
+  return {
+    secretKeySavedInVault: Boolean(vaultRow?.secret_key_enc),
+    webhookSecretSavedInVault: Boolean(vaultRow?.webhook_secret_enc),
+    vaultUpdatedAt: vaultRow?.updated_at ?? null,
+    vaultUpdatedByName: vaultRow?.updated_by_name ?? null,
+  };
+}
+
+export async function getTapAdminGatewayStatus(
+  db: D1Database,
+  env: TapEnv,
+  adminConfig?: JsonObject
+): Promise<{
+  vaultEncryptionConfigured: boolean;
+  secretKeySavedInVault: boolean;
+  webhookSecretSavedInVault: boolean;
+  vaultUpdatedAt: number | null;
+  vaultUpdatedByName: string | null;
+  liveSecretConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  matchesWorkerLiveSecret: boolean | null;
+  matchesWorkerWebhookSecret: boolean | null;
+  readyForLivePayments: boolean;
+}> {
+  await ensureTapVaultTables(db);
+  const workerFlags = getTapWorkerSecretsFlags(env);
+  const vaultRow = await db
+    .prepare('SELECT * FROM tap_vault_secrets WHERE id = ? LIMIT 1')
+    .bind('default')
+    .first<TapVaultSecretRow>();
+
+  const pm = asObject(adminConfig?.paymentMethods) ?? {};
+  const tapCfg = asObject(pm.tap);
+  const tapEnabled = tapCfg ? tapCfg.enabled !== false : true;
+
+  const secretSaved = Boolean(vaultRow?.secret_key_enc);
+  const webhookSaved = Boolean(vaultRow?.webhook_secret_enc);
+
+  let matchesWorkerLiveSecret: boolean | null = null;
+  if (workerFlags.liveSecretConfigured && vaultRow?.secret_key_sha256) {
+    const workerLiveHash = await sha256TapHex(workerFlags.liveSecretKey);
+    matchesWorkerLiveSecret = workerLiveHash === vaultRow.secret_key_sha256;
+  }
+
+  let matchesWorkerWebhookSecret: boolean | null = null;
+  if (workerFlags.webhookSecretConfigured && vaultRow?.webhook_secret_sha256) {
+    const workerWebhookHash = await sha256TapHex(workerFlags.webhookSecretKey);
+    matchesWorkerWebhookSecret = workerWebhookHash === vaultRow.webhook_secret_sha256;
+  }
+
+  return {
+    vaultEncryptionConfigured: workerFlags.vaultEncryptionConfigured,
+    secretKeySavedInVault: secretSaved,
+    webhookSecretSavedInVault: webhookSaved,
+    vaultUpdatedAt: vaultRow?.updated_at ?? null,
+    vaultUpdatedByName: vaultRow?.updated_by_name ?? null,
+    liveSecretConfigured: workerFlags.liveSecretConfigured,
+    webhookSecretConfigured: workerFlags.webhookSecretConfigured,
+    matchesWorkerLiveSecret,
+    matchesWorkerWebhookSecret,
+    readyForLivePayments: Boolean(tapEnabled && workerFlags.liveSecretConfigured),
+  };
+}
+
+export async function saveEncryptedTapVaultSecrets(
+  db: D1Database,
+  env: TapEnv,
+  params: {
+    actorRole: 'founder' | 'partner';
+    secretKeyInput?: string;
+    webhookSecretInput?: string;
+    adminConfig?: JsonObject;
+    now: number;
+  }
+): Promise<
+  | {
+      ok: true;
+      tapSecretsStatus?: Awaited<ReturnType<typeof getTapAdminGatewayStatus>>;
+      tapVaultSaved?: Awaited<ReturnType<typeof getTapVaultSavedSummary>>;
+      tapSecurityLogs?: TapSecurityLogRow[];
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const masterRes = resolveVaultEncryptionMasterKey(env);
+  if (!masterRes.ok) {
+    return { ok: false, status: masterRes.status, error: masterRes.error };
+  }
+
+  await ensureTapVaultTables(db);
+  const existing = await db
+    .prepare('SELECT * FROM tap_vault_secrets WHERE id = ? LIMIT 1')
+    .bind('default')
+    .first<TapVaultSecretRow>();
+
+  const rawSecret = typeof params.secretKeyInput === 'string' ? params.secretKeyInput.trim() : '';
+  const rawWebhook =
+    typeof params.webhookSecretInput === 'string' ? params.webhookSecretInput.trim() : '';
+
+  if (rawSecret) {
+    if (rawSecret.startsWith('sk_test_') || rawSecret.startsWith('pk_test_')) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'تم إلغاء الوضع التجريبي بالكامل؛ يرجى إدخال Tap Live Secret API Key فقط.',
+      };
+    }
+    if (rawSecret.startsWith('pk_live_')) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'المفتاح المدخل هو Public Key؛ يرجى إدخال Secret API Key السري (يبدأ بـ sk_live_).',
+      };
+    }
+    if (rawSecret.length < 16 || rawSecret.length > 256) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'صيغة Tap Secret API Key غير صالحة.',
+      };
+    }
+  }
+
+  if (rawWebhook && (rawWebhook.length < 8 || rawWebhook.length > 256)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'صيغة Tap Webhook Secret غير صالحة.',
+    };
+  }
+
+  if (!rawSecret && !rawWebhook) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'يرجى إدخال Tap Secret API Key أو Tap Webhook Secret قبل الحفظ.',
+    };
+  }
+
+  if (!rawSecret && !existing?.secret_key_enc) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'يجب إدخال Tap Secret API Key عند الإعداد الأول.',
+    };
+  }
+
+  const nextSecretEnc = rawSecret
+    ? await encryptTapVaultSecret(masterRes.masterKey, rawSecret)
+    : existing?.secret_key_enc ?? null;
+  const nextSecretHash = rawSecret
+    ? await sha256TapHex(rawSecret)
+    : existing?.secret_key_sha256 ?? null;
+
+  const nextWebhookEnc = rawWebhook
+    ? await encryptTapVaultSecret(masterRes.masterKey, rawWebhook)
+    : existing?.webhook_secret_enc ?? null;
+  const nextWebhookHash = rawWebhook
+    ? await sha256TapHex(rawWebhook)
+    : existing?.webhook_secret_sha256 ?? null;
+
+  const actorName = params.actorRole === 'partner' ? 'أ. سامي' : 'أ. محمد';
+  const updatedFields: string[] = [];
+  if (rawSecret) updatedFields.push('Tap Secret API Key');
+  if (rawWebhook) updatedFields.push('Tap Webhook Secret');
+
+  const logId = `TSEC-${params.now}-${generateId('s').slice(-6).toUpperCase()}`;
+  const details = `حفظ وتشفير (${updatedFields.join(' + ')}) داخل خزنة D1`;
+
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO tap_vault_secrets (
+           id, secret_key_enc, webhook_secret_enc, secret_key_sha256, webhook_secret_sha256,
+           updated_by_role, updated_by_name, created_at, updated_at
+         ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           secret_key_enc = excluded.secret_key_enc,
+           webhook_secret_enc = excluded.webhook_secret_enc,
+           secret_key_sha256 = excluded.secret_key_sha256,
+           webhook_secret_sha256 = excluded.webhook_secret_sha256,
+           updated_by_role = excluded.updated_by_role,
+           updated_by_name = excluded.updated_by_name,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        nextSecretEnc,
+        nextWebhookEnc,
+        nextSecretHash,
+        nextWebhookHash,
+        params.actorRole,
+        actorName,
+        existing?.created_at ?? params.now,
+        params.now
+      ),
+    db
+      .prepare(
+        `INSERT INTO tap_security_logs (id, action, actor_role, actor_name, details, created_at)
+         VALUES (?, 'save', ?, ?, ?, ?)`
+      )
+      .bind(logId, params.actorRole, actorName, details, params.now),
+  ]);
+
+  const tapVaultSaved: Awaited<ReturnType<typeof getTapVaultSavedSummary>> = {
+    secretKeySavedInVault: Boolean(nextSecretEnc),
+    webhookSecretSavedInVault: Boolean(nextWebhookEnc),
+    vaultUpdatedAt: params.now,
+    vaultUpdatedByName: actorName,
+  };
+
+  if (params.actorRole === 'founder') {
+    const [tapSecretsStatus, tapSecurityLogs] = await Promise.all([
+      getTapAdminGatewayStatus(db, env, params.adminConfig),
+      listTapSecurityLogs(db, 25),
+    ]);
+    return {
+      ok: true,
+      tapSecretsStatus,
+      tapVaultSaved,
+      tapSecurityLogs,
+    };
+  }
+
+  return {
+    ok: true,
+    tapVaultSaved,
+  };
+}
+
+export async function revealEncryptedTapVaultSecrets(
+  db: D1Database,
+  env: TapEnv,
+  params: {
+    actorRole: 'founder' | 'partner';
+    now: number;
+    adminConfig?: JsonObject;
+  }
+): Promise<
+  | {
+      ok: true;
+      secretKey: string;
+      webhookSecret: string;
+      updatedAt: number | null;
+      updatedByName: string | null;
+      tapSecretsStatus?: Awaited<ReturnType<typeof getTapAdminGatewayStatus>>;
+      tapSecurityLogs?: TapSecurityLogRow[];
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const masterRes = resolveVaultEncryptionMasterKey(env);
+  if (!masterRes.ok) {
+    return { ok: false, status: masterRes.status, error: masterRes.error };
+  }
+
+  await ensureTapVaultTables(db);
+  const existing = await db
+    .prepare('SELECT * FROM tap_vault_secrets WHERE id = ? LIMIT 1')
+    .bind('default')
+    .first<TapVaultSecretRow>();
+
+  if (!existing || (!existing.secret_key_enc && !existing.webhook_secret_enc)) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'لا توجد مفاتيح Tap محفوظة في الخزنة المشفرة حتى الآن.',
+    };
+  }
+
+  let secretKey = '';
+  let webhookSecret = '';
+  try {
+    if (existing.secret_key_enc) {
+      secretKey = await decryptTapVaultSecret(masterRes.masterKey, existing.secret_key_enc);
+    }
+    if (existing.webhook_secret_enc) {
+      webhookSecret = await decryptTapVaultSecret(
+        masterRes.masterKey,
+        existing.webhook_secret_enc
+      );
+    }
+  } catch {
+    return {
+      ok: false,
+      status: 500,
+      error:
+        'تعذر فك تشفير المفاتيح المحفوظة؛ تأكد من مطابقة مفتاح التشفير المستخدم عند الحفظ.',
+    };
+  }
+
+  const actorName = params.actorRole === 'partner' ? 'أ. سامي' : 'أ. محمد';
+  const roleDesc = params.actorRole === 'partner' ? 'الشريك' : 'المؤسس';
+  const logId = `TSEC-${params.now}-${generateId('r').slice(-6).toUpperCase()}`;
+  await db
+    .prepare(
+      `INSERT INTO tap_security_logs (id, action, actor_role, actor_name, details, created_at)
+       VALUES (?, 'reveal', ?, ?, ?, ?)`
+    )
+    .bind(
+      logId,
+      params.actorRole,
+      actorName,
+      `فك تشفير وعرض مفاتيح Tap المحفوظة بصلاحية ${roleDesc}`,
+      params.now
+    )
+    .run();
+
+  if (params.actorRole === 'founder') {
+    const [tapSecretsStatus, tapSecurityLogs] = await Promise.all([
+      getTapAdminGatewayStatus(db, env, params.adminConfig),
+      listTapSecurityLogs(db, 25),
+    ]);
+    return {
+      ok: true,
+      secretKey,
+      webhookSecret,
+      updatedAt: existing.updated_at,
+      updatedByName: existing.updated_by_name,
+      tapSecretsStatus,
+      tapSecurityLogs,
+    };
+  }
+
+  return {
+    ok: true,
+    secretKey,
+    webhookSecret,
+    updatedAt: existing.updated_at,
+    updatedByName: existing.updated_by_name,
+  };
+}
+
 
 
 

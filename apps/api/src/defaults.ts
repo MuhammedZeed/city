@@ -197,7 +197,6 @@ export function createDefaultAdminConfig(): JsonObject {
         id: 'tap',
         enabled: true,
         discountPct: 0,
-        mode: 'test',
         note: '',
         bankOrNetwork: 'Tap Payments',
         accountTitle: '',

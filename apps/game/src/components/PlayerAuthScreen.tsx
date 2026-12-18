@@ -59,6 +59,13 @@ interface PlayerAuthScreenProps {
   onSelectServer: (serverId: string) => void;
   onRefreshStatus?: () => Promise<void> | void;
   onLogout?: () => Promise<void> | void;
+  onAttachTapRegistrationProof?: (payload: {
+    orderId?: string;
+    chargeId?: string;
+    receiptName: string;
+    receiptPreviewUrl: string;
+    transferRef?: string;
+  }) => Promise<{ error?: string }>;
 }
 
 export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
@@ -72,6 +79,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
   onSelectServer,
   onRefreshStatus,
   onLogout,
+  onAttachTapRegistrationProof,
 }) => {
   const reg = state.registration;
   const baseFeeSar = state.adminConfig.registrationFeeSar || 200;
@@ -126,6 +134,11 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
   const [serverReceiptUrl, setServerReceiptUrl] = useState<string | null>(null);
   const [allowResubmit, setAllowResubmit] = useState(false);
   const [localSubmitting, setLocalSubmitting] = useState(false);
+  const [tapProofName, setTapProofName] = useState('');
+  const [tapProofUrl, setTapProofUrl] = useState('');
+  const [tapProofRef, setTapProofRef] = useState('');
+  const [tapProofError, setTapProofError] = useState<string | null>(null);
+  const [tapProofBusy, setTapProofBusy] = useState(false);
 
   useEffect(() => {
     if (reg.nickname) setNickname(reg.nickname);
@@ -176,6 +189,60 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
   const isRejected = isAuthenticated && reg.status === 'rejected' && !allowResubmit;
   const isApprovedClosed = isAuthenticated && reg.status === 'approved' && !isServerOpen;
   const effectiveReceiptUrl = reg.receiptPreviewUrl || serverReceiptUrl || '';
+  const pendingTapRegOrder = state.paymentOrders.find(
+    (o) =>
+      o.productType === 'registration_fee' &&
+      (o.paymentMethod === 'tap' || o.gatewayProvider === 'tap') &&
+      o.status === 'pending'
+  );
+  const tapRegNeedsProof =
+    isPending &&
+    reg.paymentMethod === 'tap' &&
+    !(effectiveReceiptUrl || reg.receiptId || pendingTapRegOrder?.receiptId);
+
+  const handleTapProofFile = async (fileList: FileList | null) => {
+    const file = fileList?.[0];
+    if (!file) return;
+    try {
+      const optimized = await compressReceiptFile(file);
+      setTapProofError(null);
+      setTapProofName(optimized.name);
+      setTapProofUrl(optimized.dataUrl);
+    } catch (err) {
+      setTapProofError(
+        err instanceof Error ? err.message : 'تعذر قراءة صورة إثبات الدفع المختارة.'
+      );
+    }
+  };
+
+  const handleSubmitTapProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAttachTapRegistrationProof || tapProofBusy) return;
+    if (!tapProofUrl) {
+      setTapProofError('يرجى اختيار صورة إثبات عملية الدفع عبر Tap Payments أولاً.');
+      return;
+    }
+    setTapProofError(null);
+    setTapProofBusy(true);
+    try {
+      const res = await onAttachTapRegistrationProof({
+        orderId: pendingTapRegOrder?.id,
+        chargeId: pendingTapRegOrder?.tapChargeId,
+        receiptName: tapProofName || 'إثبات دفع Tap للتسجيل',
+        receiptPreviewUrl: tapProofUrl,
+        transferRef: tapProofRef.trim() || undefined,
+      });
+      if (res?.error) {
+        setTapProofError(res.error);
+      } else {
+        setTapProofName('');
+        setTapProofUrl('');
+        setTapProofRef('');
+      }
+    } finally {
+      setTapProofBusy(false);
+    }
+  };
 
   const handleReceiptChange = async (fileList: FileList | null) => {
     const file = fileList?.[0];
@@ -442,11 +509,15 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                     </div>
                     <div className="space-y-1">
                       <h2 className="text-base sm:text-lg font-bold text-amber-300">
-                        طلب التسجيل قيد المراجعة
+                        {tapRegNeedsProof
+                          ? 'مطلوب رفع صورة إثبات الدفع عبر Tap'
+                          : 'طلب التسجيل بانتظار المراجعة'}
                       </h2>
                       <p className="text-xs text-slate-300 leading-relaxed">
                         {reg.paymentMethod === 'tap'
-                          ? `تم استلام طلب تسجيلك (${reg.feeAmountSar} ريال) عبر Tap Payments بانتظار إتمام أو تأكيد عملية الدفع. رقم حسابك: `
+                          ? tapRegNeedsProof
+                            ? `بعد إتمام الدفع (${reg.feeAmountSar} ريال) عبر Tap Payments، يرجى رفع صورة إثبات العملية أدناه ليصل الطلب للإدارة بحالة «بانتظار المراجعة» والاعتماد اليدوي. رقم حسابك: `
+                            : `تم استلام طلب تسجيلك وصورة إثبات الدفع (${reg.feeAmountSar} ريال) عبر Tap Payments بحالة «بانتظار المراجعة» لدى الإدارة. رقم حسابك: `
                           : `تم استلام بياناتك وصورة فاتورة دفع رسوم التفعيل (${reg.feeAmountSar} ريال) على السحابة. رقم حسابك: `}
                         <strong className="font-num text-amber-200">{state.accountId}</strong>.
                       </p>
@@ -518,6 +589,78 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                         </button>
                       )}
                     </div>
+                  )}
+
+                  {tapRegNeedsProof && onAttachTapRegistrationProof && (
+                    <form
+                      onSubmit={handleSubmitTapProof}
+                      className="p-4 rounded-xl bg-amber-500/10 border border-amber-400/55 space-y-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-amber-300 flex items-center gap-1.5">
+                          <Upload className="w-4 h-4 shrink-0" />
+                          <span>
+                            رفع صورة إثبات دفع Tap Payments ({reg.feeAmountSar} ريال) *
+                          </span>
+                        </span>
+                        {pendingTapRegOrder?.gatewayStatus === 'CAPTURED' && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[10px]">
+                            تم السداد لدى Tap
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="text"
+                          value={tapProofRef}
+                          onChange={(e) => setTapProofRef(e.target.value)}
+                          placeholder="رقم المرجع (اختياري)"
+                          className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-slate-950/90 border border-slate-700 font-num text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                        />
+                        <label className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-200 font-bold flex items-center justify-between gap-2 cursor-pointer">
+                          <span className="truncate">
+                            {tapProofName || 'اختر صورة إثبات الدفع (PNG/JPG/WEBP)...'}
+                          </span>
+                          <Upload className="w-4 h-4 text-amber-300 shrink-0" />
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={(e) => void handleTapProofFile(e.target.files)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      {tapProofUrl && (
+                        <div className="flex items-center gap-3 p-2.5 rounded-lg bg-slate-950/80 border border-slate-700">
+                          <img
+                            src={tapProofUrl}
+                            alt="معاينة إثبات الدفع"
+                            className="w-12 h-12 rounded-lg object-cover border border-slate-600"
+                          />
+                          <span className="text-[11px] text-emerald-300 font-semibold">
+                            الصورة جاهزة للإرسال ({tapProofName})
+                          </span>
+                        </div>
+                      )}
+
+                      {tapProofError && (
+                        <div className="text-rose-300 text-[11px] font-semibold">
+                          {tapProofError}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={tapProofBusy}
+                        className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold transition-colors"
+                      >
+                        {tapProofBusy
+                          ? 'جارٍ رفع إثبات الدفع...'
+                          : 'إرسال صورة إثبات الدفع للمراجعة اليدوية'}
+                      </button>
+                    </form>
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">

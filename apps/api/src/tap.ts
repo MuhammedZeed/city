@@ -1,17 +1,17 @@
-export type TapGatewayMode = 'test' | 'live';
-
 export interface TapEnv {
-  TAP_TEST_SECRET_KEY?: string;
   TAP_LIVE_SECRET_KEY?: string;
   TAP_SECRET_KEY?: string;
   TAP_WEBHOOK_SECRET?: string;
+  TAP_VAULT_ENCRYPTION_KEY?: string;
   ALLOWED_ORIGINS?: string;
 }
 
-export interface TapGatewaySecretsStatus {
-  testSecretConfigured: boolean;
+export interface TapWorkerSecretsFlags {
+  vaultEncryptionConfigured: boolean;
   liveSecretConfigured: boolean;
   webhookSecretConfigured: boolean;
+  liveSecretKey: string;
+  webhookSecretKey: string;
 }
 
 export interface TapChargeApiResponse {
@@ -43,68 +43,140 @@ export interface TapChargeApiResponse {
 }
 
 const DEFAULT_GAME_RETURN_URL = 'https://enginora-city-game.pages.dev/';
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
-export function getTapSecretsStatus(env: TapEnv): TapGatewaySecretsStatus {
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+export async function sha256TapHex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(input));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+async function deriveVaultAesKey(masterKey: string): Promise<CryptoKey> {
+  const keyMaterial = await crypto.subtle.digest(
+    'SHA-256',
+    textEncoder.encode(`ENGINORA_TAP_VAULT_AES_GCM_V1:${masterKey}`)
+  );
+  return crypto.subtle.importKey(
+    'raw',
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function encryptTapVaultSecret(
+  masterKey: string,
+  plaintext: string
+): Promise<string> {
+  const aesKey = await deriveVaultAesKey(masterKey);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const cipherBuffer = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    aesKey,
+    textEncoder.encode(plaintext)
+  );
+  return `v1:${bytesToHex(iv)}:${bytesToHex(new Uint8Array(cipherBuffer))}`;
+}
+
+export async function decryptTapVaultSecret(
+  masterKey: string,
+  encoded: string
+): Promise<string> {
+  const parts = encoded.split(':');
+  if (parts.length !== 3 || parts[0] !== 'v1') {
+    throw new Error('صيغة البيانات المشفرة غير صالحة.');
+  }
+  const iv = hexToBytes(parts[1]);
+  const cipherBytes = hexToBytes(parts[2]);
+  if (!iv || iv.length !== 12 || !cipherBytes || cipherBytes.length < 16) {
+    throw new Error('بيانات التشفير تالفة أو ناقصة.');
+  }
+  const aesKey = await deriveVaultAesKey(masterKey);
+  const plainBuffer = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv },
+    aesKey,
+    cipherBytes
+  );
+  return textDecoder.decode(plainBuffer);
+}
+
+export function resolveVaultEncryptionMasterKey(
+  env: TapEnv
+): { ok: true; masterKey: string } | { ok: false; status: number; error: string } {
+  const key = env.TAP_VAULT_ENCRYPTION_KEY?.trim() || '';
+  if (!key || key.length < 16) {
+    return {
+      ok: false,
+      status: 503,
+      error:
+        'مفتاح تشفير خزنة الإدارة (TAP_VAULT_ENCRYPTION_KEY) غير مهيأ في Cloudflare Worker Secrets بعد.',
+    };
+  }
+  return { ok: true, masterKey: key };
+}
+
+export function getTapWorkerSecretsFlags(env: TapEnv): TapWorkerSecretsFlags {
+  const dedicatedLive = env.TAP_LIVE_SECRET_KEY?.trim() || '';
   const generic = env.TAP_SECRET_KEY?.trim() || '';
-  const testConfigured = Boolean(
-    (env.TAP_TEST_SECRET_KEY?.trim() && !env.TAP_TEST_SECRET_KEY.trim().startsWith('sk_live_')) ||
-      generic.startsWith('sk_test_')
-  );
-  const liveConfigured = Boolean(
-    (env.TAP_LIVE_SECRET_KEY?.trim() && !env.TAP_LIVE_SECRET_KEY.trim().startsWith('sk_test_')) ||
-      generic.startsWith('sk_live_')
-  );
-  const webhookConfigured = Boolean(env.TAP_WEBHOOK_SECRET?.trim());
+  const liveCandidate =
+    dedicatedLive || (generic && !generic.startsWith('sk_test_') ? generic : '');
+  const liveConfigured = Boolean(liveCandidate && !liveCandidate.startsWith('sk_test_'));
+  const webhookKey = env.TAP_WEBHOOK_SECRET?.trim() || '';
+  const encryptionKey = env.TAP_VAULT_ENCRYPTION_KEY?.trim() || '';
+
   return {
-    testSecretConfigured: testConfigured,
+    vaultEncryptionConfigured: encryptionKey.length >= 16,
     liveSecretConfigured: liveConfigured,
-    webhookSecretConfigured: webhookConfigured,
+    webhookSecretConfigured: Boolean(webhookKey),
+    liveSecretKey: liveConfigured ? liveCandidate : '',
+    webhookSecretKey: webhookKey,
   };
 }
 
 export function resolveTapSecretKey(
-  env: TapEnv,
-  mode: TapGatewayMode
+  env: TapEnv
 ): { ok: true; secretKey: string } | { ok: false; status: number; error: string } {
+  const dedicatedLive = env.TAP_LIVE_SECRET_KEY?.trim() || '';
   const generic = env.TAP_SECRET_KEY?.trim() || '';
-  if (mode === 'live') {
-    const dedicated = env.TAP_LIVE_SECRET_KEY?.trim() || '';
-    const candidate = dedicated || (generic.startsWith('sk_live_') ? generic : '');
-    if (!candidate) {
-      return {
-        ok: false,
-        status: 503,
-        error:
-          'وضع التشغيل الحقيقي لـ Tap Payments غير مهيأ بعد (يرجى إضافة TAP_LIVE_SECRET_KEY في Cloudflare Worker Secrets).',
-      };
-    }
-    if (candidate.startsWith('sk_test_')) {
-      return {
-        ok: false,
-        status: 500,
-        error: 'تم ضبط مفتاح اختباري داخل TAP_LIVE_SECRET_KEY. يرجى التحقق من أسرار الخادم.',
-      };
-    }
-    return { ok: true, secretKey: candidate };
-  }
+  const candidate = dedicatedLive || generic;
 
-  const dedicatedTest = env.TAP_TEST_SECRET_KEY?.trim() || '';
-  const candidate = dedicatedTest || (generic.startsWith('sk_test_') ? generic : '');
   if (!candidate) {
     return {
       ok: false,
       status: 503,
       error:
-        'الوضع التجريبي لـ Tap Payments غير مهيأ بعد (يرجى إضافة TAP_TEST_SECRET_KEY في Cloudflare Worker Secrets).',
+        'بوابة Tap Payments غير مهيأة للتشغيل الحقيقي بعد (يرجى تثبيت TAP_LIVE_SECRET_KEY في Cloudflare Worker Secrets).',
     };
   }
-  if (candidate.startsWith('sk_live_')) {
+
+  if (candidate.startsWith('sk_test_') || candidate.startsWith('pk_')) {
     return {
       ok: false,
       status: 500,
-      error: 'لا يمكن استخدام مفتاح التشغيل الحقيقي أثناء تفعيل الوضع التجريبي.',
+      error:
+        'المفتاح المثبت في خادم الدفع غير صالح للتشغيل الحقيقي (يجب أن يكون مفتاح Live سريًا يبدأ بـ sk_live_).',
     };
   }
+
   return { ok: true, secretKey: candidate };
 }
 
@@ -152,7 +224,6 @@ export async function createTapCharge(params: {
   accountId: string;
   productType: string;
   productId: string;
-  mode: TapGatewayMode;
   description: string;
   customerName: string;
   customerEmail?: string | null;
@@ -182,7 +253,7 @@ export async function createTapCharge(params: {
       accountId: params.accountId,
       productType: params.productType,
       productId: params.productId,
-      mode: params.mode,
+      mode: 'live',
     },
     reference: {
       transaction: params.orderId,
@@ -302,7 +373,7 @@ function constantTimeHexEqual(a: string, b: string): boolean {
 }
 
 async function hmacSha256Hex(secret: string, message: string): Promise<string> {
-  const enc = new TextEncoder();
+  const enc = textEncoder;
   const key = await crypto.subtle.importKey(
     'raw',
     enc.encode(secret),

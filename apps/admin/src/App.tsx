@@ -17,6 +17,7 @@ import {
   AdminConfigUpdateResponse,
   AdminCredentialsResponse,
   AdminLoginResponse,
+  AdminOrderReviewResponse,
   AdminOverviewResponse,
   AdminPlayerRecord,
   AdminPlayerStateUpdateResponse,
@@ -28,6 +29,11 @@ import {
   GAME_GRAPHIC_ASSETS_CATALOG,
   GameGraphicAssetKey,
   TapGatewaySecretsStatus,
+  TapSecurityLogEntry,
+  TapVaultRevealResponse,
+  TapVaultSaveRequest,
+  TapVaultSaveResponse,
+  TapVaultSavedSummary,
   TicketAttachment,
   TicketStatus,
   apiRequest,
@@ -43,7 +49,6 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import {
   AdminPlayerAccountPatch,
   adminReverseMarketOfferOrTrade,
-  adminReviewPaymentOrder,
   adminReviewPlayerRegistration,
   adminToggleMarketFreeze,
   adminUpdatePlayerAccount,
@@ -92,6 +97,10 @@ export default function App() {
   const [tapSecretsStatus, setTapSecretsStatus] = useState<TapGatewaySecretsStatus | undefined>(
     undefined
   );
+  const [tapVaultSaved, setTapVaultSaved] = useState<TapVaultSavedSummary | undefined>(
+    undefined
+  );
+  const [tapSecurityLogs, setTapSecurityLogs] = useState<TapSecurityLogEntry[]>([]);
   const [now, setNow] = useState<number>(() => Date.now());
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [busyAction, setBusyAction] = useState(false);
@@ -131,12 +140,14 @@ export default function App() {
       setPlayers([]);
       setBackupSnapshots([]);
       setRoleCredentials([]);
-      setTapSecretsStatus(undefined);
-      setLoginPassword('');
-      setLoginError(msg || 'انتهت الجلسة الإدارية. يرجى تسجيل الدخول مرة أخرى.');
-    },
-    []
-  );
+        setTapSecretsStatus(undefined);
+        setTapVaultSaved(undefined);
+        setTapSecurityLogs([]);
+        setLoginPassword('');
+        setLoginError(msg || 'انتهت الجلسة الإدارية. يرجى تسجيل الدخول مرة أخرى.');
+      },
+      []
+    );
 
   const fetchOverview = useCallback(
     async (explicitToken?: string, silent = false) => {
@@ -149,7 +160,13 @@ export default function App() {
         });
         setAdminRole(res.role);
         setAdminConfig(res.adminConfig);
-        setTapSecretsStatus(res.tapSecretsStatus);
+        setTapSecretsStatus(res.role === 'founder' ? res.tapSecretsStatus : undefined);
+        setTapVaultSaved(res.tapVaultSaved);
+        setTapSecurityLogs(
+          res.role === 'founder' && Array.isArray(res.tapSecurityLogs)
+            ? res.tapSecurityLogs
+            : []
+        );
         setPlayers(res.players);
         setSelectedPlayerId((prev) => {
           if (prev && res.players.some((p) => p.accountId === prev)) return prev;
@@ -239,6 +256,8 @@ export default function App() {
     setBackupSnapshots([]);
     setRoleCredentials([]);
     setTapSecretsStatus(undefined);
+    setTapVaultSaved(undefined);
+    setTapSecurityLogs([]);
     setSelectedPlayerId('');
     setLoginPassword('');
     setLoginError(null);
@@ -328,24 +347,79 @@ export default function App() {
     [players, handleUnauthorized, pushToast]
   );
 
+  const executeOrderReview = async (
+    accountId: string,
+    orderId: string,
+    decision: 'approve' | 'reject' | 'refund',
+    note: string,
+    successMessage: string
+  ) => {
+    const token = tokenRef.current;
+    if (!token) {
+      handleUnauthorized();
+      return;
+    }
+    if (adminRole !== 'founder' && adminRole !== 'partner') {
+      pushToast('صلاحية الاعتماد أو الرفض أو الاسترداد المالي متاحة لـ أ. محمد و أ. سامي فقط.', 'error');
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const res = await apiRequest<AdminOrderReviewResponse>(
+        API_ENDPOINTS.adminOrderReview,
+        {
+          method: 'POST',
+          token,
+          body: { accountId, orderId, decision, note },
+        }
+      );
+      setAdminConfig(res.adminConfig);
+      setPlayers((prev) =>
+        prev.map((p) =>
+          p.accountId === accountId
+            ? {
+                ...p,
+                commanderName: res.state.commanderName,
+                registrationStatus: res.state.registration?.status ?? p.registrationStatus,
+                selectedServerId: res.state.selectedServerId ?? p.selectedServerId,
+                revision: res.revision,
+                updatedAt: res.serverTimeUtc,
+                state: res.state,
+              }
+            : p
+        )
+      );
+      pushToast(successMessage, 'success');
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 401) {
+        handleUnauthorized(err.message);
+      } else {
+        pushToast(
+          err instanceof Error ? err.message : 'تعذر تنفيذ قرار المراجعة على الخادم.',
+          'error'
+        );
+      }
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleAdminReviewPaymentOrder = (
     accountId: string,
     orderId: string,
     decision: 'approve' | 'reject' | 'refund',
     note: string
   ) => {
-    void persistPlayerMutation(
+    void executeOrderReview(
       accountId,
-      (player) =>
-        adminReviewPaymentOrder(
-          player.state,
-          orderId,
-          decision,
-          adminRole,
-          note,
-          Date.now()
-        ),
-      'تم تنفيذ قرار المراجعة وحفظه في السجل المالي بنجاح.'
+      orderId,
+      decision,
+      note,
+      decision === 'approve'
+        ? 'تم التحقق والاعتماد اليدوي وإضافة الرصيد/التفعيل بنجاح.'
+        : decision === 'reject'
+          ? 'تم رفض الطلب وتحديث حالته بنجاح.'
+          : 'تم تنفيذ الاسترداد المالي وحفظه في السجل بنجاح.'
     );
   };
 
@@ -354,6 +428,23 @@ export default function App() {
     decision: 'approve' | 'reject',
     note: string
   ) => {
+    const target = players.find((p) => p.accountId === accountId);
+    const pendingOrder = target?.state.paymentOrders.find(
+      (o) => o.productType === 'registration_fee' && o.status === 'pending'
+    );
+    if (pendingOrder) {
+      void executeOrderReview(
+        accountId,
+        pendingOrder.id,
+        decision,
+        note,
+        decision === 'approve'
+          ? 'تم اعتماد تسجيل اللاعب وفاتورة التفعيل بنجاح.'
+          : 'تم رفض طلب التسجيل وتحديث حالته بنجاح.'
+      );
+      return;
+    }
+
     void persistPlayerMutation(
       accountId,
       (player) =>
@@ -484,6 +575,85 @@ export default function App() {
       return false;
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleSaveTapVaultSecrets = async (
+    payload: TapVaultSaveRequest
+  ): Promise<{ error?: string }> => {
+    const token = tokenRef.current;
+    if (!token) {
+      handleUnauthorized();
+      return { error: 'انتهت الجلسة الإدارية.' };
+    }
+    if (adminRole !== 'founder' && adminRole !== 'partner') {
+      return { error: 'حفظ بيانات Tap متاح لحسابات المؤسس والشريك فقط.' };
+    }
+    setBusyAction(true);
+    try {
+      const res = await apiRequest<TapVaultSaveResponse>(API_ENDPOINTS.adminTapSecrets, {
+        method: 'POST',
+        token,
+        body: payload,
+      });
+      setTapSecretsStatus(
+        adminRole === 'founder' ? res.tapSecretsStatus : undefined
+      );
+      if (res.tapVaultSaved) {
+        setTapVaultSaved(res.tapVaultSaved);
+      }
+      if (adminRole === 'founder' && Array.isArray(res.tapSecurityLogs)) {
+        setTapSecurityLogs(res.tapSecurityLogs);
+      }
+      pushToast(
+        adminRole === 'founder'
+          ? 'تم حفظ وتشفير بيانات Tap في خزنة الإدارة. تذكير: التشغيل الفعلي يتطلب تثبيت المفاتيح في Cloudflare Worker Secrets.'
+          : 'تم حفظ وتشفير بيانات Tap بنجاح.',
+        'success'
+      );
+      return {};
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 401) {
+        handleUnauthorized(err.message);
+        return { error: err.message };
+      }
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ مفاتيح Tap في الخادم.';
+      pushToast(msg, 'error');
+      return { error: msg };
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRevealTapVaultSecrets = async (): Promise<
+    TapVaultRevealResponse | { error: string }
+  > => {
+    const token = tokenRef.current;
+    if (!token) {
+      handleUnauthorized();
+      return { error: 'انتهت الجلسة الإدارية.' };
+    }
+    if (adminRole !== 'founder' && adminRole !== 'partner') {
+      return { error: 'عرض المفاتيح المحفوظة متاح لحسابات المؤسس والشريك فقط.' };
+    }
+    try {
+      const res = await apiRequest<TapVaultRevealResponse>(
+        API_ENDPOINTS.adminTapSecretsReveal,
+        { token }
+      );
+      if (adminRole === 'founder') {
+        setTapSecretsStatus(res.tapSecretsStatus);
+        setTapSecurityLogs(Array.isArray(res.tapSecurityLogs) ? res.tapSecurityLogs : []);
+      }
+      return res;
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 401) {
+        handleUnauthorized(err.message);
+        return { error: err.message };
+      }
+      return {
+        error: err instanceof Error ? err.message : 'تعذر فك تشفير مفاتيح Tap المحفوظة.',
+      };
     }
   };
 
@@ -985,6 +1155,10 @@ export default function App() {
             adminToken={adminToken}
             adminConfig={adminConfig}
             tapSecretsStatus={tapSecretsStatus}
+            tapVaultSaved={tapVaultSaved}
+            tapSecurityLogs={tapSecurityLogs}
+            onSaveTapVaultSecrets={handleSaveTapVaultSecrets}
+            onRevealTapVaultSecrets={handleRevealTapVaultSecrets}
             players={players}
             selectedPlayerId={selectedPlayerId}
             onSelectPlayer={setSelectedPlayerId}
