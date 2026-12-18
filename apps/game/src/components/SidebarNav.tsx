@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
   Building2,
@@ -55,7 +55,26 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   onOpenSettings,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' &&
+    window.innerWidth > window.innerHeight &&
+    window.innerHeight <= 540
+  );
+
+  useEffect(() => {
+    const syncLandscapeCollapse = () => {
+      if (window.innerWidth > window.innerHeight && window.innerHeight <= 540) {
+        setCollapsed(true);
+        setMoreOpen(false);
+      }
+    };
+    window.addEventListener('orientationchange', syncLandscapeCollapse);
+    window.addEventListener('resize', syncLandscapeCollapse);
+    return () => {
+      window.removeEventListener('orientationchange', syncLandscapeCollapse);
+      window.removeEventListener('resize', syncLandscapeCollapse);
+    };
+  }, []);
 
   const mainLv = getMainBuildingLevel(state);
   const unreadReports = state.reports.filter((r) => !r.read).length;
@@ -172,16 +191,16 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       aria-label="القائمة الرئيسية"
       className={`eng-sidebar w-full ${
         collapsed
-          ? 'md:w-16'
+          ? 'md:w-16 landscape-phone:w-12'
           : isCompactSide
-            ? 'md:w-40 lg:w-44'
-            : 'md:w-48 lg:w-52 [@media(max-height:500px)]:md:w-44'
-      } shrink-0 bg-[#070E1C] border-b md:border-b-0 ${
-        isLeftSide ? 'md:border-r' : 'md:border-l'
+            ? 'md:w-40 lg:w-44 landscape-phone:w-40'
+            : 'md:w-48 lg:w-52 landscape-phone:w-44'
+      } shrink-0 bg-[#070E1C] border-b md:border-b-0 landscape-phone:border-b-0 landscape-phone:h-full ${
+        isLeftSide ? 'md:border-r landscape-phone:border-r' : 'md:border-l landscape-phone:border-l'
       } border-slate-800/80 relative z-20 transition-[width] duration-200`}
     >
-      {/* Mobile (< md): Clean 5-slot thumb bar without boxed clutter */}
-      <div className="md:hidden grid grid-cols-5 gap-1 px-2 py-1">
+      {/* Portrait Mobile (< md & non-landscape): Clean 5-slot thumb bar without boxed clutter */}
+      <div className="md:hidden landscape-phone:hidden grid grid-cols-5 gap-1 px-2 py-1">
         {primaryMobileItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeSection === item.id;
@@ -237,12 +256,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
       {/* Mobile Secondary Menu Drawer */}
       {moreOpen && (
-        <div className="md:hidden">
+        <div className="md:hidden landscape-phone:hidden">
           <div
             onClick={() => setMoreOpen(false)}
             className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs"
           />
-          <div className="fixed inset-x-2.5 top-[116px] z-40 rounded-md eci-surface-elevated p-3 space-y-2.5">
+          <div className="fixed inset-x-2.5 top-[116px] z-40 rounded-md eci-surface-elevated p-3 space-y-2.5 max-h-[calc(100dvh-130px)] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 eci-hairline-b">
               <span className="text-xs font-bold text-amber-300">
                 أقسام القيادة والنظام
@@ -318,13 +337,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         </div>
       )}
 
-      {/* Desktop & Tablet (md+): Collapsible Strategic Command Rail */}
-      <div className="hidden md:flex flex-col h-full justify-between">
+      {/* Desktop, Tablet & Landscape Phone: Collapsible Strategic Command Rail */}
+      <div className="hidden md:flex landscape-phone:flex flex-col h-full justify-between">
         {/* Collapse / Expand Header */}
         <div
           className={`flex items-center ${
-            collapsed ? 'justify-center px-1.5' : 'justify-between px-3'
-          } py-2 eci-hairline-b shrink-0`}
+            collapsed ? 'justify-center px-1.5 landscape-phone:px-1' : 'justify-between px-3'
+          } py-2 landscape-phone:py-1 eci-hairline-b shrink-0`}
         >
           {!collapsed && (
             <span className="text-[10px] font-bold tracking-wider text-amber-300/90">
@@ -334,7 +353,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
-            className="w-7 h-7 rounded flex items-center justify-center text-slate-400 hover:text-amber-300 hover:bg-[#0F1D35] transition-colors"
+            className="w-7 h-7 landscape-phone:w-6 landscape-phone:h-6 rounded flex items-center justify-center text-slate-400 hover:text-amber-300 hover:bg-[#0F1D35] transition-colors"
             title={collapsed ? 'توسيع القائمة الجانبية' : 'طي القائمة الجانبية'}
             aria-label={collapsed ? 'توسيع القائمة' : 'طي القائمة'}
           >
@@ -347,7 +366,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         </div>
 
         {/* Logical Groups */}
-        <div className="flex-1 overflow-y-auto no-scrollbar py-2 px-1.5 space-y-3">
+        <div className="flex-1 overflow-y-auto no-scrollbar py-2 landscape-phone:py-1 px-1.5 landscape-phone:px-1 space-y-3 landscape-phone:space-y-1">
           {groups.map((group, groupIdx) => (
             <div key={group.title} className="space-y-0.5">
               {!collapsed && !isCompactSide ? (
@@ -355,7 +374,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   {group.title}
                 </div>
               ) : (
-                groupIdx > 0 && <div className="mx-2 my-1.5 h-px bg-slate-800/80" />
+                groupIdx > 0 && <div className="mx-2 my-1.5 landscape-phone:my-1 h-px bg-slate-800/80" />
               )}
 
               {group.items.map((item) => {
@@ -374,9 +393,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                         ? `${item.label}${isLocked ? ` (يتطلب رئيسي ${item.unlockMainLv})` : ''}`
                         : undefined
                     }
-                    className={`eng-nav-btn relative w-full min-h-[38px] [@media(max-height:500px)]:min-h-[34px] flex items-center ${
+                    className={`eng-nav-btn relative w-full min-h-[38px] landscape-phone:min-h-[30px] flex items-center ${
                       collapsed ? 'justify-center px-1' : 'justify-between px-2.5'
-                    } py-1.5 rounded text-xs font-semibold transition-colors whitespace-nowrap ${
+                    } py-1.5 landscape-phone:py-1 rounded text-xs font-semibold transition-colors whitespace-nowrap ${
                       isActive
                         ? 'eng-nav-btn-active bg-[#1D4ED8]/25 text-white'
                         : isFloatingCards
@@ -428,14 +447,14 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
         {/* Footer Settings Shortcut */}
         {onOpenSettings && (
-          <div className="p-1.5 eci-hairline-t shrink-0">
+          <div className="p-1.5 landscape-phone:p-1 eci-hairline-t shrink-0">
             <button
               type="button"
               onClick={onOpenSettings}
               title={collapsed ? 'الإعدادات' : undefined}
-              className={`w-full min-h-[36px] flex items-center ${
+              className={`w-full min-h-[36px] landscape-phone:min-h-[30px] flex items-center ${
                 collapsed ? 'justify-center px-1' : 'gap-2.5 px-2.5'
-              } py-1.5 rounded text-xs font-semibold text-slate-300 hover:bg-[#0F1D35] hover:text-amber-300 transition-colors`}
+              } py-1.5 landscape-phone:py-1 rounded text-xs font-semibold text-slate-300 hover:bg-[#0F1D35] hover:text-amber-300 transition-colors`}
             >
               <Settings className="w-4 h-4 text-slate-400 shrink-0" />
               {!collapsed && <span>الإعدادات</span>}

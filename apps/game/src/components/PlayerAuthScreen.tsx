@@ -23,16 +23,19 @@ import {
   XCircle,
 } from 'lucide-react';
 import sovereignHeroImg from '../assets/images/login_sovereign_command_1795519264931.jpg';
-import { PAYMENT_METHODS_META } from '@enginora/shared';
 import {
+  ActivePaymentMethodId,
+  GameState,
+  PaymentMethodId,
+  PAYMENT_METHODS_META,
+  RegistrationSubmitPayload,
   compressReceiptFile,
   fetchReceiptBlobUrl,
   formatKsaDateTime,
   getPaymentMethodDiscountedSar,
-  RegistrationSubmitPayload,
+  getPaymentMethodMeta,
   resolveGameGraphicUrl,
 } from '@enginora/shared';
-import { GameState, PaymentMethodId } from '@enginora/shared';
 import { LegalPoliciesModal } from './LegalPoliciesModal';
 import { PaymentDestinationCard } from './PaymentDestinationCard';
 
@@ -77,7 +80,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
     servers.find((s) => s.id === state.selectedServerId) ?? servers[0];
   const isServerOpen = Boolean(activeServer?.isOpen);
 
-  const enabledPayMethods = (Object.keys(PAYMENT_METHODS_META) as PaymentMethodId[]).filter(
+  const enabledPayMethods = (Object.keys(PAYMENT_METHODS_META) as ActivePaymentMethodId[]).filter(
     (id) => state.adminConfig.paymentMethods?.[id]?.enabled !== false
   );
 
@@ -100,13 +103,15 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
   const [showPoliciesModal, setShowPoliciesModal] = useState(false);
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>(
-    reg.paymentMethod && enabledPayMethods.includes(reg.paymentMethod)
+    reg.paymentMethod && enabledPayMethods.includes(reg.paymentMethod as ActivePaymentMethodId)
       ? reg.paymentMethod
-      : enabledPayMethods[0] ?? 'bank_transfer'
+      : enabledPayMethods[0] ?? 'tap'
   );
-  const activePayMethod: PaymentMethodId = enabledPayMethods.includes(paymentMethod)
-    ? paymentMethod
-    : enabledPayMethods[0] ?? 'bank_transfer';
+  const activePayMethod: ActivePaymentMethodId = enabledPayMethods.includes(
+    paymentMethod as ActivePaymentMethodId
+  )
+    ? (paymentMethod as ActivePaymentMethodId)
+    : enabledPayMethods[0] ?? 'tap';
   const regDiscount = getPaymentMethodDiscountedSar(
     baseFeeSar,
     activePayMethod,
@@ -201,8 +206,8 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
         return;
       }
     }
-    if (!receiptPreviewUrl && !reg.receiptId) {
-      setFormError(`يرجى إرفاق صورة فاتورة دفع الـ ${feeSar} ريال لإتمام الطلب.`);
+    if (activePayMethod === 'binance' && !receiptPreviewUrl && !reg.receiptId) {
+      setFormError(`يرجى إرفاق صورة فاتورة دفع الـ ${feeSar} ريال عبر Binance لإتمام الطلب.`);
       return;
     }
     if (!acceptedPolicies) {
@@ -440,7 +445,9 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                         طلب التسجيل قيد المراجعة
                       </h2>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        تم استلام بياناتك وصورة فاتورة دفع رسوم التفعيل ({reg.feeAmountSar} ريال) على السحابة. رقم حسابك:{' '}
+                        {reg.paymentMethod === 'tap'
+                          ? `تم استلام طلب تسجيلك (${reg.feeAmountSar} ريال) عبر Tap Payments بانتظار إتمام أو تأكيد عملية الدفع. رقم حسابك: `
+                          : `تم استلام بياناتك وصورة فاتورة دفع رسوم التفعيل (${reg.feeAmountSar} ريال) على السحابة. رقم حسابك: `}
                         <strong className="font-num text-amber-200">{state.accountId}</strong>.
                       </p>
                     </div>
@@ -588,7 +595,7 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                       بوابة دخول القادة وتفعيل العضوية
                     </h2>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      سجّل حسابًا جديدًا وأرفق صورة فاتورة التفعيل ({feeSar} ريال سعودي)، أو ادخل مباشرة بحسابك المسجل في الخادم.
+                      سجّل حسابًا جديدًا وأتمّ دفع رسوم التفعيل ({feeSar} ريال سعودي) عبر Tap Payments أو Binance، أو ادخل مباشرة بحسابك المسجل في الخادم.
                     </p>
                   </div>
 
@@ -713,7 +720,11 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div
+                        className={`grid grid-cols-1 ${
+                          activePayMethod === 'binance' ? 'sm:grid-cols-2' : ''
+                        } gap-3`}
+                      >
                         <div>
                           <label className="block text-slate-300 font-semibold mb-1">
                             البريد الإلكتروني *
@@ -731,21 +742,23 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                           </div>
                         </div>
 
-                        <div>
-                          <label className="block text-slate-300 font-semibold mb-1">
-                            رقم العملية المرجعي <span className="text-slate-400 font-normal">(اختياري)</span>
-                          </label>
-                          <div className="relative">
-                            <Receipt className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-                            <input
-                              type="text"
-                              value={transferRef}
-                              onChange={(e) => setTransferRef(e.target.value)}
-                              placeholder="اختياري — المهم إرفاق الفاتورة"
-                              className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
-                            />
+                        {activePayMethod === 'binance' && (
+                          <div>
+                            <label className="block text-slate-300 font-semibold mb-1">
+                              رقم العملية المرجعي <span className="text-slate-400 font-normal">(اختياري)</span>
+                            </label>
+                            <div className="relative">
+                              <Receipt className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                value={transferRef}
+                                onChange={(e) => setTransferRef(e.target.value)}
+                                placeholder="اختياري — المهم إرفاق الفاتورة"
+                                className="w-full min-h-[44px] pr-9 pl-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 font-num text-base sm:text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                              />
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
 
                       {!isAuthenticated && (
@@ -804,8 +817,8 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                             جميع وسائل الدفع متوقفة مؤقتًا من الإدارة.
                           </div>
                         ) : (
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            {(Object.keys(PAYMENT_METHODS_META) as PaymentMethodId[]).map((mId) => {
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {(Object.keys(PAYMENT_METHODS_META) as ActivePaymentMethodId[]).map((mId) => {
                               const pm = PAYMENT_METHODS_META[mId];
                               const disc = getPaymentMethodDiscountedSar(
                                 baseFeeSar,
@@ -818,8 +831,11 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                                   key={mId}
                                   type="button"
                                   disabled={!disc.enabled}
-                                  onClick={() => setPaymentMethod(mId)}
-                                  className={`min-h-[46px] p-2 rounded-xl border text-right transition-colors flex flex-col justify-between gap-0.5 ${
+                                  onClick={() => {
+                                    setFormError(null);
+                                    setPaymentMethod(mId);
+                                  }}
+                                  className={`min-h-[46px] p-2.5 rounded-xl border text-right transition-colors flex flex-col justify-between gap-0.5 ${
                                     !disc.enabled
                                       ? 'bg-slate-950/50 border-slate-800 text-slate-500 opacity-60 cursor-not-allowed'
                                       : selected
@@ -853,50 +869,52 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                         />
                       </div>
 
-                      {/* Mandatory Registration Invoice Upload */}
-                      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-400/45 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-amber-300 flex items-center gap-1.5">
-                            <FileCheck2 className="w-4 h-4 shrink-0" />
-                            <span>
-                              صورة فاتورة دفع الـ {feeSar} ريال سعودي عبر{' '}
-                              {PAYMENT_METHODS_META[activePayMethod].name} (مطلوبة) *
+                      {/* Mandatory Registration Invoice Upload for Binance */}
+                      {activePayMethod === 'binance' && (
+                        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-400/45 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-amber-300 flex items-center gap-1.5">
+                              <FileCheck2 className="w-4 h-4 shrink-0" />
+                              <span>
+                                صورة فاتورة دفع الـ {feeSar} ريال سعودي عبر{' '}
+                                {getPaymentMethodMeta(activePayMethod).name} (مطلوبة) *
+                              </span>
                             </span>
-                          </span>
-                          <span className="text-[11px] text-slate-300">PNG / JPG / WEBP</span>
-                        </div>
+                            <span className="text-[11px] text-slate-300">PNG / JPG / WEBP</span>
+                          </div>
 
-                        <div className="flex flex-wrap items-center gap-3">
-                          <label className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-200 font-bold flex items-center gap-2 cursor-pointer transition-colors">
-                            <Upload className="w-4 h-4 text-amber-300 shrink-0" />
-                            <span>
-                              {receiptPreviewUrl || effectiveReceiptUrl
-                                ? 'تغيير صورة الفاتورة'
-                                : `إرفاق صورة فاتورة الـ ${feeSar} ريال`}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp"
-                              onChange={(e) => void handleReceiptChange(e.target.files)}
-                              className="hidden"
-                            />
-                          </label>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-200 font-bold flex items-center gap-2 cursor-pointer transition-colors">
+                              <Upload className="w-4 h-4 text-amber-300 shrink-0" />
+                              <span>
+                                {receiptPreviewUrl || effectiveReceiptUrl
+                                  ? 'تغيير صورة الفاتورة'
+                                  : `إرفاق صورة فاتورة الـ ${feeSar} ريال`}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                onChange={(e) => void handleReceiptChange(e.target.files)}
+                                className="hidden"
+                              />
+                            </label>
 
-                          {(receiptPreviewUrl || effectiveReceiptUrl) && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreviewLightbox(receiptPreviewUrl || effectiveReceiptUrl)
-                              }
-                              className="min-h-[44px] px-3 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/45 text-emerald-200 flex items-center gap-2"
-                            >
-                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                              <span className="max-w-[160px] truncate">{receiptName || 'تم إرفاق الفاتورة'}</span>
-                              <Eye className="w-3.5 h-3.5 shrink-0" />
-                            </button>
-                          )}
+                            {(receiptPreviewUrl || effectiveReceiptUrl) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewLightbox(receiptPreviewUrl || effectiveReceiptUrl)
+                                }
+                                className="min-h-[44px] px-3 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/45 text-emerald-200 flex items-center gap-2"
+                              >
+                                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                                <span className="max-w-[160px] truncate">{receiptName || 'تم إرفاق الفاتورة'}</span>
+                                <Eye className="w-3.5 h-3.5 shrink-0" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      )}
 
                       {/* Mandatory Privacy Policy, No-Refund, & No-Income Agreement */}
                       <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-700/80 space-y-2.5">
@@ -952,10 +970,16 @@ export const PlayerAuthScreen: React.FC<PlayerAuthScreenProps> = ({
                           className="flex-1 min-h-[46px] px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold text-sm shadow-lg transition-colors"
                         >
                           {busy
-                            ? 'جارٍ الإرسال إلى الخادم...'
-                            : allowResubmit
-                              ? `إعادة إرسال الطلب وفاتورة الـ ${feeSar} ريال للمراجعة`
-                              : `إرسال طلب التسجيل وفاتورة الـ ${feeSar} ريال للمراجعة`}
+                            ? activePayMethod === 'tap'
+                              ? 'جارٍ تجهيز بوابة الدفع عبر Tap...'
+                              : 'جارٍ الإرسال إلى الخادم...'
+                            : activePayMethod === 'tap'
+                              ? allowResubmit
+                                ? `الانتقال للدفع عبر Tap Payments (${feeSar} ريال)`
+                                : `إنشاء الحساب والانتقال للدفع عبر Tap Payments (${feeSar} ريال)`
+                              : allowResubmit
+                                ? `إعادة إرسال الطلب وفاتورة الـ ${feeSar} ريال للمراجعة`
+                                : `إرسال طلب التسجيل وفاتورة الـ ${feeSar} ريال للمراجعة`}
                         </button>
                         {allowResubmit && (
                           <button

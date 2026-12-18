@@ -10,6 +10,7 @@ import {
   PAYMENT_METHODS_META,
   PaymentMethodConfig,
   PaymentMethodId,
+  getPaymentMethodMeta,
 } from '@enginora/shared';
 
 function getSafeHttpsUrl(raw?: string): string | null {
@@ -30,7 +31,7 @@ export const PaymentDestinationCard: React.FC<{
   amountSar?: number;
 }> = ({ methodId, config, amountSar }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const meta = PAYMENT_METHODS_META[methodId];
+  const meta = getPaymentMethodMeta(methodId);
 
   const bankOrNetwork = config?.bankOrNetwork?.trim() || '';
   const accountTitle = config?.accountTitle?.trim() || '';
@@ -61,6 +62,50 @@ export const PaymentDestinationCard: React.FC<{
       // Clipboard API unavailable in restricted contexts
     }
   };
+
+  if (methodId === 'tap') {
+    const isLiveMode = config?.mode === 'live';
+    return (
+      <div className="p-3.5 rounded-xl bg-blue-950/35 border border-sky-500/40 space-y-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-sky-200 flex items-center gap-1.5">
+            <Landmark className="w-4 h-4 text-sky-300 shrink-0" />
+            <span>بوابة الدفع الإلكتروني الآمنة — {meta.name}</span>
+          </span>
+          {typeof amountSar === 'number' && amountSar > 0 && (
+            <span className="font-num font-bold text-emerald-300">
+              المبلغ المطلوب: {amountSar} ريال
+            </span>
+          )}
+        </div>
+
+        <p className="text-[11px] text-slate-200 leading-relaxed">
+          سيتم تحويلك مباشرة إلى صفحة الدفع المستضافة من <strong>Tap Payments</strong> بعملة الريال السعودي (SAR)، وتعرض لك جميع وسائل الدفع المفعّلة في حساب التاجر (مدى، Apple Pay، البطاقات الائتمانية) مع التحقق التلقائي من الخادم قبل تفعيل الطلب.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2 text-[10px] font-num">
+          <span
+            className={`px-2 py-0.5 rounded border font-bold ${
+              isLiveMode
+                ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                : 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+            }`}
+          >
+            {isLiveMode ? 'التشغيل المباشر (Live)' : 'الوضع التجريبي (Test)'}
+          </span>
+          <span className="text-slate-400">
+            لا يتطلب رفع إيصال يدوي — التفعيل تلقائي بعد تأكيد الدفع من الخادم.
+          </span>
+        </div>
+
+        {(instructions || note) && (
+          <div className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/90 text-[11px] text-slate-200 leading-relaxed whitespace-pre-line">
+            {instructions || note}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="p-3.5 rounded-xl bg-blue-950/35 border border-sky-500/40 space-y-2.5 text-xs">

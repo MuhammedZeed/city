@@ -135,18 +135,18 @@ export const TopHud: React.FC<TopHudProps> = ({
 
   return (
     <header
-      className={`eng-topbar w-full bg-[#060D1A]/98 eci-hairline-b px-2.5 sm:px-4 ${topbarStyleClass} [@media(max-height:500px)]:py-1 shrink-0 z-30`}
+      className={`eng-topbar w-full bg-[#060D1A]/98 eci-hairline-b px-2.5 sm:px-4 landscape-phone:px-2 ${topbarStyleClass} landscape-phone:py-1 shrink-0 z-30`}
     >
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 lg:gap-2">
-        {/* Top Mobile Row / Desktop Left + Right Groups */}
-        <div className="flex items-center justify-between gap-2 lg:contents">
+      <div className="flex flex-col lg:flex-row landscape-phone:flex-row lg:items-center landscape-phone:items-center lg:justify-between landscape-phone:justify-between gap-1.5 lg:gap-2 landscape-phone:gap-1.5">
+        {/* Top Mobile Row / Desktop & Landscape Left + Right Groups */}
+        <div className="flex items-center justify-between gap-2 lg:contents landscape-phone:contents">
           {/* Group 1: Game Identity & Commander */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0 lg:order-1">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded bg-[#0F1D35] border border-amber-500/45 border-r-[3px] border-r-amber-400 flex items-center justify-center shrink-0">
-                <Crown className="w-4 h-4 text-amber-300" />
+          <div className="flex items-center gap-2 sm:gap-2.5 landscape-phone:gap-1.5 shrink-0 min-w-0 lg:order-1 landscape-phone:order-1">
+            <div className="flex items-center gap-2 landscape-phone:gap-1.5">
+              <div className="w-8 h-8 landscape-phone:w-6 landscape-phone:h-6 rounded bg-[#0F1D35] border border-amber-500/45 border-r-[3px] border-r-amber-400 flex items-center justify-center shrink-0">
+                <Crown className="w-4 h-4 landscape-phone:w-3.5 landscape-phone:h-3.5 text-amber-300" />
               </div>
-              <div className="leading-none">
+              <div className="leading-none landscape-phone:hidden">
                 <span className="font-display text-xs sm:text-sm font-bold tracking-wide text-amber-300 whitespace-nowrap block">
                   {GAME_BRAND_NAME}
                 </span>
@@ -156,7 +156,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               </div>
             </div>
 
-            <span className="eci-divider-v h-6 hidden sm:block" />
+            <span className="eci-divider-v h-6 hidden sm:block landscape-phone:hidden" />
 
             <div className="flex items-center gap-1.5 min-w-0">
               {!avatarFailed ? (
@@ -165,30 +165,30 @@ export const TopHud: React.FC<TopHudProps> = ({
                   alt={state.commanderName}
                   referrerPolicy="no-referrer"
                   onError={() => setAvatarFailed(true)}
-                  className="w-7 h-7 rounded object-cover border border-blue-500/50 shrink-0 hidden sm:block"
+                  className="w-7 h-7 rounded object-cover border border-blue-500/50 shrink-0 hidden sm:block landscape-phone:hidden"
                 />
               ) : (
-                <div className="w-7 h-7 rounded bg-[#0F1D35] border border-blue-500/50 hidden sm:flex items-center justify-center text-[11px] font-bold text-amber-300 shrink-0">
+                <div className="w-7 h-7 rounded bg-[#0F1D35] border border-blue-500/50 hidden sm:flex landscape-phone:hidden items-center justify-center text-[11px] font-bold text-amber-300 shrink-0">
                   ق
                 </div>
               )}
               <div className="leading-tight min-w-0">
-                <div className="text-[11px] sm:text-xs font-bold text-slate-100 whitespace-nowrap max-w-[90px] sm:max-w-[130px] truncate">
+                <div className="text-[11px] sm:text-xs font-bold text-slate-100 whitespace-nowrap max-w-[90px] sm:max-w-[130px] landscape-phone:hidden truncate">
                   {state.commanderName}
                 </div>
                 <div className="text-[10px] text-slate-400 font-num whitespace-nowrap">
-                  رئيسي {mainLv} · <span className="text-amber-300/90">{formatNumber(cityPoints)}</span> ن
+                  رئيسي {mainLv} <span className="landscape-phone:hidden">· <span className="text-amber-300/90">{formatNumber(cityPoints)}</span> ن</span>
                 </div>
               </div>
             </div>
           </div>
 
           {/* Groups 3, 4, 5, 6: Treasury, Time/Alerts, Advisor, Settings */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 lg:order-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 landscape-phone:gap-1 shrink-0 lg:order-3 landscape-phone:order-3">
             {/* Group 3: Currencies, Gems, Store & Monthly */}
-            <div className="flex items-center gap-1 sm:gap-1.5">
+            <div className="flex items-center gap-1 sm:gap-1.5 landscape-phone:gap-1">
               <div
-                className="hidden xl:flex items-center gap-1 px-2 py-1 text-xs whitespace-nowrap"
+                className="hidden xl:flex landscape-phone:hidden items-center gap-1 px-2 py-1 text-xs whitespace-nowrap"
                 title="رصيد نقاط التجارة (Trade Points)"
               >
                 <Coins className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -202,7 +202,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                 <button
                   type="button"
                   onClick={onOpenStore}
-                  className={`h-8 flex items-center gap-1.5 px-2 sm:px-2.5 rounded text-[11px] font-bold whitespace-nowrap transition-colors shrink-0 border ${
+                  className={`h-8 landscape-phone:h-7 flex items-center gap-1.5 landscape-phone:gap-1 px-2 sm:px-2.5 landscape-phone:px-1.5 rounded text-[11px] font-bold whitespace-nowrap transition-colors shrink-0 border ${
                     activeSection === 'store'
                       ? 'bg-[#D4A338] border-amber-200 text-slate-950'
                       : 'bg-[#0A1426] hover:bg-[#0F1D35] border-amber-500/40 text-amber-200'
@@ -215,13 +215,13 @@ export const TopHud: React.FC<TopHudProps> = ({
                     }`}
                   />
                   <span className="font-num">{formatNumber(totalGems)}</span>
-                  <span className="hidden sm:inline text-slate-400/80">|</span>
+                  <span className="hidden sm:inline landscape-phone:hidden text-slate-400/80">|</span>
                   <ShoppingBag
-                    className={`w-3 h-3 hidden sm:inline shrink-0 ${
+                    className={`w-3 h-3 hidden sm:inline landscape-phone:hidden shrink-0 ${
                       activeSection === 'store' ? 'text-slate-950' : 'text-amber-300'
                     }`}
                   />
-                  <span className="hidden sm:inline">المتجر</span>
+                  <span className="hidden sm:inline landscape-phone:hidden">المتجر</span>
                 </button>
               )}
 
@@ -229,7 +229,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                 <button
                   type="button"
                   onClick={onOpenMonthly}
-                  className={`relative h-8 flex items-center gap-1 px-2 rounded text-[11px] font-bold whitespace-nowrap transition-colors shrink-0 border ${
+                  className={`relative h-8 landscape-phone:h-7 flex items-center gap-1 px-2 landscape-phone:px-1.5 rounded text-[11px] font-bold whitespace-nowrap transition-colors shrink-0 border ${
                     activeSection === 'monthly'
                       ? 'bg-[#1D4ED8] border-blue-400 text-white'
                       : 'bg-transparent hover:bg-[#0F1D35] border-transparent hover:border-slate-700 text-sky-200'
@@ -241,7 +241,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                       activeSection === 'monthly' ? 'text-amber-300' : 'text-sky-300'
                     }`}
                   />
-                  <span className="hidden md:inline">الباقات</span>
+                  <span className="hidden md:inline landscape-phone:hidden">الباقات</span>
                   {canClaimDailyMonthly && (
                     <span
                       className="w-2 h-2 rounded-sm bg-emerald-400 animate-pulse shrink-0"
@@ -252,12 +252,12 @@ export const TopHud: React.FC<TopHudProps> = ({
               )}
             </div>
 
-            <span className="eci-divider-v h-5 hidden sm:block" />
+            <span className="eci-divider-v h-5 hidden sm:block landscape-phone:hidden" />
 
             {/* Group 4: Time, Status & Notifications */}
-            <div className="flex items-center gap-1.5 relative" ref={notifRef}>
+            <div className="flex items-center gap-1.5 landscape-phone:gap-1 relative" ref={notifRef}>
               <div
-                className="hidden xl:flex items-center gap-1 px-1.5 text-[11px] text-slate-300 whitespace-nowrap"
+                className="hidden xl:flex landscape-phone:hidden items-center gap-1 px-1.5 text-[11px] text-slate-300 whitespace-nowrap"
                 title="التوقيت الرسمي للعبة: التوقيت العالمي (UTC) — بداية اليوم الجديد 21:00 UTC"
               >
                 <Clock className="w-3.5 h-3.5 text-sky-400" />
@@ -266,7 +266,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               </div>
 
               {(atkBuff || defBuff) && (
-                <div className="hidden lg:flex items-center gap-1.5 px-1.5 text-[10px] font-bold whitespace-nowrap">
+                <div className="hidden lg:flex landscape-phone:hidden items-center gap-1.5 px-1.5 text-[10px] font-bold whitespace-nowrap">
                   {atkBuff && (
                     <span className="inline-flex items-center gap-0.5 text-rose-300" title="تعزيز هجوم +10% فعّال">
                       <Swords className="w-3 h-3" />
@@ -284,7 +284,7 @@ export const TopHud: React.FC<TopHudProps> = ({
 
               {protectionRemainingSec > 0 && (
                 <div
-                  className="hidden 2xl:flex items-center gap-1 px-1.5 text-[11px] text-sky-300 whitespace-nowrap"
+                  className="hidden 2xl:flex landscape-phone:hidden items-center gap-1 px-1.5 text-[11px] text-sky-300 whitespace-nowrap"
                   title="درع حماية فعّال (يُبطل فور شن هجوم لاعب دون تعويض)"
                 >
                   <Shield className="w-3.5 h-3.5 text-sky-400" />
@@ -295,7 +295,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               <button
                 type="button"
                 onClick={() => setNotifOpen((v) => !v)}
-                className={`relative w-8 h-8 flex items-center justify-center rounded transition-colors border ${
+                className={`relative w-8 h-8 landscape-phone:w-7 landscape-phone:h-7 flex items-center justify-center rounded transition-colors border ${
                   notifOpen
                     ? 'bg-[#1D4ED8]/25 border-blue-400/50 text-amber-300'
                     : 'bg-transparent hover:bg-[#0F1D35] border-transparent hover:border-slate-700 text-slate-300 hover:text-amber-300'
@@ -303,7 +303,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                 aria-label="الإشعارات والتقارير"
                 title="الإشعارات والتنبيهات"
               >
-                <Bell className="w-4 h-4" />
+                <Bell className="w-4 h-4 landscape-phone:w-3.5 landscape-phone:h-3.5" />
                 {totalNotifications > 0 && (
                   <span className="absolute -top-0.5 -left-0.5 min-w-[16px] h-4 px-1 rounded-sm bg-[#D4A338] text-slate-950 font-num text-[9px] font-extrabold flex items-center justify-center">
                     {totalNotifications}
@@ -312,7 +312,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               </button>
 
               {notifOpen && (
-                <div className="absolute left-0 top-10 w-64 eci-surface-elevated rounded-md p-2.5 z-50 space-y-2 text-xs">
+                <div className="absolute left-0 top-10 landscape-phone:top-8 w-64 eci-surface-elevated rounded-md p-2.5 z-50 space-y-2 text-xs max-h-[calc(100dvh-54px)] overflow-y-auto">
                   <div className="flex items-center justify-between pb-1.5 eci-hairline-b">
                     <span className="font-bold text-amber-300">مركز الإشعارات</span>
                     <CommandStatusTag tone={totalNotifications > 0 ? 'gold' : 'neutral'}>
@@ -371,7 +371,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               )}
             </div>
 
-            <span className="eci-divider-v h-5 hidden sm:block" />
+            <span className="eci-divider-v h-5 hidden sm:block landscape-phone:hidden" />
 
             {/* Group 5: Strategic Advisor (Strictly inside Top HUD) */}
             <CommandButton
@@ -379,7 +379,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               size="xs"
               onClick={onOpenBotModal}
               title="مركز المستشار الاستراتيجي"
-              className="!h-8 !px-2 sm:!px-2.5"
+              className="!h-8 landscape-phone:!h-7 !px-2 sm:!px-2.5 landscape-phone:!px-1.5"
             >
               <img
                 src={advisorPortraitUrl}
@@ -387,10 +387,10 @@ export const TopHud: React.FC<TopHudProps> = ({
                 referrerPolicy="no-referrer"
                 className="w-4 h-4 rounded-sm object-cover border border-amber-300/60 shrink-0"
               />
-              <span className="hidden 2xl:inline">
+              <span className="hidden 2xl:inline landscape-phone:hidden">
                 {state.smartBotActive ? 'المستشار الذكي حكيم' : 'المستشار طارق'}
               </span>
-              <span className="hidden sm:inline 2xl:hidden">
+              <span className="hidden sm:inline 2xl:hidden landscape-phone:hidden">
                 {state.smartBotActive ? 'حكيم' : 'المستشار'}
               </span>
             </CommandButton>
@@ -399,87 +399,87 @@ export const TopHud: React.FC<TopHudProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="w-8 h-8 flex items-center justify-center rounded bg-transparent hover:bg-[#0F1D35] border border-transparent hover:border-slate-700 text-slate-300 hover:text-amber-300 transition-colors shrink-0"
+              className="w-8 h-8 landscape-phone:w-7 landscape-phone:h-7 flex items-center justify-center rounded bg-transparent hover:bg-[#0F1D35] border border-transparent hover:border-slate-700 text-slate-300 hover:text-amber-300 transition-colors shrink-0"
               aria-label="الإعدادات"
               title="الإعدادات وتيليغرام وبطاقات التسريع"
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-4 h-4 landscape-phone:w-3.5 landscape-phone:h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Group 2: Core Resources & Production Rates */}
-        <div className="w-full lg:w-auto lg:order-2 grid grid-cols-4 lg:flex items-center gap-1.5 sm:gap-2.5 lg:gap-3 eci-hairline-t lg:border-t-0 pt-1 lg:pt-0 lg:px-3 lg:border-x lg:border-slate-800/80">
+        {/* Group 2: Core Resources & Production Rates (Single-row inline in desktop & landscape phone) */}
+        <div className="w-full lg:w-auto landscape-phone:w-auto lg:order-2 landscape-phone:order-2 grid grid-cols-4 lg:flex landscape-phone:flex items-center gap-1.5 sm:gap-2.5 lg:gap-3 landscape-phone:gap-2 eci-hairline-t lg:border-t-0 landscape-phone:border-t-0 pt-1 lg:pt-0 landscape-phone:pt-0 lg:px-3 landscape-phone:px-2 lg:border-x landscape-phone:border-x lg:border-slate-800/80 landscape-phone:border-slate-800/80 min-w-0">
           {/* Wheat */}
           <div
-            className="flex items-center justify-center lg:justify-start gap-1.5 min-w-0"
+            className="flex items-center justify-center lg:justify-start landscape-phone:justify-start gap-1.5 landscape-phone:gap-1 min-w-0"
             title="القمح ومعدل الإنتاج بالساعة"
           >
-            <Wheat className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <Wheat className="w-3.5 h-3.5 landscape-phone:w-3 landscape-phone:h-3 text-amber-400 shrink-0" />
             <div className="leading-none min-w-0">
               <div className="text-[11px] font-bold font-num text-slate-100 truncate">
                 {formatNumber(state.resources.wheat)}
               </div>
-              <div className="text-[9px] sm:text-[10px] font-num text-[#4ADE80] truncate">
+              <div className="text-[9px] sm:text-[10px] font-num text-[#4ADE80] truncate landscape-phone:hidden">
                 +{formatNumber(rates.wheat)}/س
               </div>
             </div>
           </div>
 
-          <span className="eci-divider-v h-5 hidden lg:block" />
+          <span className="eci-divider-v h-5 hidden lg:block landscape-phone:block landscape-phone:h-3.5" />
 
           {/* Wood */}
           <div
-            className="flex items-center justify-center lg:justify-start gap-1.5 min-w-0 border-r lg:border-r-0 border-slate-800/80 pr-1 lg:pr-0"
+            className="flex items-center justify-center lg:justify-start landscape-phone:justify-start gap-1.5 landscape-phone:gap-1 min-w-0 border-r lg:border-r-0 landscape-phone:border-r-0 border-slate-800/80 pr-1 lg:pr-0 landscape-phone:pr-0"
             title="الخشب ومعدل الإنتاج بالساعة"
           >
-            <Trees className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <Trees className="w-3.5 h-3.5 landscape-phone:w-3 landscape-phone:h-3 text-emerald-400 shrink-0" />
             <div className="leading-none min-w-0">
               <div className="text-[11px] font-bold font-num text-slate-100 truncate">
                 {formatNumber(state.resources.wood)}
               </div>
-              <div className="text-[9px] sm:text-[10px] font-num text-[#4ADE80] truncate">
+              <div className="text-[9px] sm:text-[10px] font-num text-[#4ADE80] truncate landscape-phone:hidden">
                 +{formatNumber(rates.wood)}/س
               </div>
             </div>
           </div>
 
-          <span className="eci-divider-v h-5 hidden lg:block" />
+          <span className="eci-divider-v h-5 hidden lg:block landscape-phone:block landscape-phone:h-3.5" />
 
           {/* Iron */}
           <div
-            className="flex items-center justify-center lg:justify-start gap-1.5 min-w-0 border-r lg:border-r-0 border-slate-800/80 pr-1 lg:pr-0"
+            className="flex items-center justify-center lg:justify-start landscape-phone:justify-start gap-1.5 landscape-phone:gap-1 min-w-0 border-r lg:border-r-0 landscape-phone:border-r-0 border-slate-800/80 pr-1 lg:pr-0 landscape-phone:pr-0"
             title="الحديد ومعدل الإنتاج بالساعة"
           >
-            <Pickaxe className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <Pickaxe className="w-3.5 h-3.5 landscape-phone:w-3 landscape-phone:h-3 text-sky-400 shrink-0" />
             <div className="leading-none min-w-0">
               <div className="text-[11px] font-bold font-num text-slate-100 truncate">
                 {formatNumber(state.resources.iron)}
               </div>
-              <div className="text-[9px] sm:text-[10px] font-num text-[#4ADE80] truncate">
+              <div className="text-[9px] sm:text-[10px] font-num text-[#4ADE80] truncate landscape-phone:hidden">
                 +{formatNumber(rates.iron)}/س
               </div>
             </div>
           </div>
 
-          <span className="eci-divider-v h-5 hidden lg:block" />
+          <span className="eci-divider-v h-5 hidden lg:block landscape-phone:block landscape-phone:h-3.5" />
 
           {/* Protected Warehouse Capacity */}
           <div
-            className="flex items-center gap-1.5 min-w-0 border-r lg:border-r-0 border-slate-800/80 pr-1.5 lg:pr-0 lg:min-w-[114px]"
+            className="flex items-center gap-1.5 landscape-phone:gap-1 min-w-0 border-r lg:border-r-0 landscape-phone:border-r-0 border-slate-800/80 pr-1.5 lg:pr-0 landscape-phone:pr-0 lg:min-w-[114px] landscape-phone:min-w-[58px]"
             title={
               excessTotal > 0
                 ? `السعة المحمية: ${formatNumber(warehouseCap)} | فائض مكشوف: ${formatNumber(excessTotal)} (قد يُنهب منه حتى 50% = ${formatNumber(maxLootablePerAttack)}). الإنتاج مستمر بلا توقف.`
                 : `المخزن يحمي حتى ${formatNumber(warehouseCap)} وحدة من النهب والإنتاج لا يتوقف.`
             }
           >
-            <Warehouse className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <Warehouse className="w-3.5 h-3.5 landscape-phone:w-3 landscape-phone:h-3 text-amber-300 shrink-0" />
             <div className="flex-1 min-w-0">
-              <div className="flex justify-between gap-1 text-[9px] sm:text-[10px] font-num leading-none mb-1">
+              <div className="flex justify-between gap-1 text-[9px] sm:text-[10px] font-num leading-none mb-1 landscape-phone:mb-0.5">
                 <span className={excessTotal > 0 ? 'text-amber-300 font-bold truncate' : 'text-slate-300 truncate'}>
                   {formatNumber(storedTotal)}
                 </span>
-                <span className="hidden sm:inline text-slate-500 shrink-0">
+                <span className="hidden sm:inline landscape-phone:hidden text-slate-500 shrink-0">
                   {formatNumber(warehouseCap)}
                 </span>
               </div>

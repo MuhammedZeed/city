@@ -26,6 +26,7 @@ import {
   getPlayerCoopQuestsStatus,
   getPlayerStateWithConfig,
   getServerWorldMapSnapshot,
+  initiateTapChargeForPlayer,
   issueEmailCode,
   listAdminBackups,
   listPlayersForAdmin,
@@ -42,11 +43,13 @@ import {
   upsertGameGraphicAsset,
   verifyAdminRolePassword,
   verifyAndConsumeEmailCode,
+  verifyAndFulfillTapCharge,
 } from './db';
 import { GAME_GRAPHIC_ASSET_KEYS_SET, JsonObject } from './defaults';
 import { EmailEnv, sendOtpEmail } from './email';
+import { TapEnv, getTapSecretsStatus, resolveSafeTapReturnUrl } from './tap';
 
-export interface Env extends EmailEnv {
+export interface Env extends EmailEnv, TapEnv {
   DB?: D1Database;
   ENVIRONMENT?: string;
   ALLOWED_ORIGINS?: string;
@@ -293,6 +296,52 @@ export default {
     }
 
     try {
+      // POST /api/payments/tap/webhook — Tap Payments server-to-server notification
+      if (path === '/api/payments/tap/webhook') {
+        if (request.method !== 'POST') {
+          return jsonResponse(
+            { ok: false, error: 'Method Not Allowed' },
+            405,
+            corsHeaders,
+            { Allow: 'POST, OPTIONS' }
+          );
+        }
+        const body = await readJsonBody(request);
+        if (!body || typeof body.id !== 'string') {
+          return jsonResponse(
+            { ok: false, error: 'بيانات Webhook غير صالحة.' },
+            400,
+            corsHeaders
+          );
+        }
+        const headerHash = request.headers.get('hashstring') ?? '';
+        const bodyHash = typeof body.hashstring === 'string' ? body.hashstring : '';
+        const verifyRes = await verifyAndFulfillTapCharge(env.DB, env, {
+          chargeId: body.id,
+          webhookPayload: body,
+          webhookHashstring: headerHash || bodyHash,
+          now,
+        });
+        if (!verifyRes.ok) {
+          return jsonResponse(
+            { ok: false, error: verifyRes.error },
+            verifyRes.status,
+            corsHeaders
+          );
+        }
+        return jsonResponse(
+          {
+            ok: true,
+            chargeId: verifyRes.chargeId,
+            chargeStatus: verifyRes.chargeStatus,
+            fulfilled: verifyRes.fulfilled,
+            alreadyProcessed: verifyRes.alreadyProcessed,
+          },
+          200,
+          corsHeaders
+        );
+      }
+
       // GET /api/game/config — shared platform config & servers status
       if (path === '/api/game/config') {
         if (request.method !== 'GET') {
@@ -1080,6 +1129,8 @@ export default {
       // Authenticated Player Game Routes (/api/game/*)
       if (
         path === '/api/game/state' ||
+        path === '/api/game/tap/charge' ||
+        path === '/api/game/tap/verify' ||
         path === '/api/game/payment-orders' ||
         path === '/api/game/migrate-local' ||
         path === '/api/game/reset' ||
@@ -1197,6 +1248,118 @@ export default {
           );
         }
 
+        if (path === '/api/game/tap/charge') {
+          if (request.method !== 'POST') {
+            return jsonResponse(
+              { ok: false, error: 'Method Not Allowed' },
+              405,
+              corsHeaders,
+              { Allow: 'POST, OPTIONS' }
+            );
+          }
+          const body = await readJsonBody(request);
+          const productType = body?.productType;
+          const productId = typeof body?.productId === 'string' ? body.productId.trim() : '';
+          if (
+            (productType !== 'gem_package' &&
+              productType !== 'hakim_sub' &&
+              productType !== 'vip_sub' &&
+              productType !== 'registration_fee') ||
+            !productId
+          ) {
+            return jsonResponse(
+              { ok: false, error: 'بيانات طلب الدفع عبر Tap غير صالحة أو غير مكتملة.' },
+              400,
+              corsHeaders
+            );
+          }
+
+          const webhookUrl = `${url.origin}/api/payments/tap/webhook`;
+          const redirectUrl = resolveSafeTapReturnUrl(
+            body?.returnUrl,
+            env.ALLOWED_ORIGINS
+          );
+
+          const chargeRes = await initiateTapChargeForPlayer(env.DB, env, {
+            accountId: session.accountId,
+            productType,
+            productId,
+            webhookUrl,
+            redirectUrl,
+            now,
+          });
+          if (!chargeRes.ok) {
+            return jsonResponse(
+              { ok: false, error: chargeRes.error },
+              chargeRes.status,
+              corsHeaders
+            );
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              chargeId: chargeRes.chargeId,
+              transactionUrl: chargeRes.transactionUrl,
+              mode: chargeRes.mode,
+              order: chargeRes.order,
+              revision: chargeRes.revision,
+              state: chargeRes.state,
+              adminConfig: chargeRes.adminConfig,
+              serverTimeUtc: now,
+            },
+            201,
+            corsHeaders
+          );
+        }
+
+        if (path === '/api/game/tap/verify') {
+          if (request.method !== 'POST') {
+            return jsonResponse(
+              { ok: false, error: 'Method Not Allowed' },
+              405,
+              corsHeaders,
+              { Allow: 'POST, OPTIONS' }
+            );
+          }
+          const body = await readJsonBody(request);
+          const chargeId = typeof body?.chargeId === 'string' ? body.chargeId.trim() : '';
+          if (!chargeId) {
+            return jsonResponse(
+              { ok: false, error: 'معرّف عملية Tap مطلوب للتحقق.' },
+              400,
+              corsHeaders
+            );
+          }
+          const verifyRes = await verifyAndFulfillTapCharge(env.DB, env, {
+            chargeId,
+            expectedAccountId: session.accountId,
+            now,
+          });
+          if (!verifyRes.ok) {
+            return jsonResponse(
+              { ok: false, error: verifyRes.error },
+              verifyRes.status,
+              corsHeaders
+            );
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              chargeId: verifyRes.chargeId,
+              chargeStatus: verifyRes.chargeStatus,
+              fulfilled: verifyRes.fulfilled,
+              alreadyProcessed: verifyRes.alreadyProcessed,
+              order: verifyRes.order,
+              revision: verifyRes.revision,
+              state: verifyRes.state,
+              adminConfig: verifyRes.adminConfig,
+              serverTimeUtc: now,
+            },
+            200,
+            corsHeaders
+          );
+        }
+
         if (path === '/api/game/payment-orders') {
           if (request.method !== 'POST') {
             return jsonResponse(
@@ -1216,10 +1379,7 @@ export default {
               productType !== 'hakim_sub' &&
               productType !== 'vip_sub' &&
               productType !== 'registration_fee') ||
-            (paymentMethod !== 'apple_pay' &&
-              paymentMethod !== 'mada' &&
-              paymentMethod !== 'bank_transfer' &&
-              paymentMethod !== 'binance') ||
+            (paymentMethod !== 'tap' && paymentMethod !== 'binance') ||
             !productId
           ) {
             return jsonResponse(
@@ -1564,11 +1724,16 @@ export default {
           const data = await listPlayersForAdmin(env.DB, now, role);
           const backups =
             role === 'founder' ? await listAdminBackups(env.DB) : undefined;
+          const tapSecretsStatus =
+            role === 'founder' || role === 'partner'
+              ? getTapSecretsStatus(env)
+              : undefined;
           return jsonResponse(
             {
               ok: true,
               role,
               adminConfig: data.adminConfig,
+              ...(tapSecretsStatus ? { tapSecretsStatus } : {}),
               players: data.players,
               ...(backups ? { backups } : {}),
               serverTimeUtc: now,
@@ -1617,6 +1782,7 @@ export default {
             {
               ok: true,
               adminConfig: redactAdminConfigForRole(updated, role),
+              tapSecretsStatus: getTapSecretsStatus(env),
               serverTimeUtc: now,
             },
             200,

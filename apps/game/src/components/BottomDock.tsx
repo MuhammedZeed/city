@@ -349,16 +349,16 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   );
 
   return (
-    <footer className="w-full bg-[#060D1A]/98 eci-hairline-t px-2.5 sm:px-4 py-1 pb-safe shrink-0 z-30 relative">
-      {/* Mobile & Tablet (< lg): Compact 1-row bar with expandable drawer */}
-      <div className="lg:hidden">
+    <footer className="w-full bg-[#060D1A]/98 eci-hairline-t px-2.5 sm:px-4 landscape-phone:px-2 py-1 pb-safe landscape-phone:py-0.5 landscape-phone:pb-0.5 shrink-0 z-30 relative">
+      {/* Mobile, Tablet & Landscape Phone (< lg or landscape-phone): Compact 1-row bar with expandable drawer */}
+      <div className="lg:hidden landscape-phone:block">
         {mobileExpanded && (
           <>
             <div
               onClick={() => setMobileExpanded(false)}
               className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs"
             />
-            <div className="fixed inset-x-2.5 bottom-12 z-40 rounded-md eci-surface-elevated p-3 space-y-2.5 max-h-[64dvh] overflow-y-auto">
+            <div className="fixed inset-x-2.5 bottom-12 landscape-phone:bottom-9 z-40 rounded-md eci-surface-elevated p-3 landscape-phone:p-2.5 space-y-2.5 max-h-[64dvh] landscape-phone:max-h-[calc(100dvh-76px)] overflow-y-auto">
               <div className="flex items-center justify-between pb-1.5 eci-hairline-b">
                 <span className="text-xs font-bold text-amber-300">
                   لوحة العمليات والملخص السريع
@@ -372,18 +372,18 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   إغلاق
                 </CommandButton>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 divide-y sm:divide-y-0 divide-slate-800/80">
+              <div className="grid grid-cols-1 sm:grid-cols-3 landscape-phone:grid-cols-3 gap-3 landscape-phone:gap-2 divide-y sm:divide-y-0 landscape-phone:divide-y-0 divide-slate-800/80">
                 {panelsContent}
               </div>
             </div>
           </>
         )}
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 landscape-phone:gap-1.5">
           <button
             type="button"
             onClick={() => setMobileExpanded((v) => !v)}
-            className="h-9 flex items-center gap-2 px-2.5 rounded bg-[#0A1426] border border-slate-800 text-xs text-slate-200 min-w-0 flex-1"
+            className="h-9 landscape-phone:h-7 flex items-center gap-2 landscape-phone:gap-1.5 px-2.5 landscape-phone:px-2 rounded bg-[#0A1426] border border-slate-800 text-xs landscape-phone:text-[11px] text-slate-200 min-w-0 flex-1"
           >
             <Hammer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span className="font-bold truncate">
@@ -391,8 +391,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 ? `العمليات الجارية (${activeJobsCount})`
                 : 'ملخص المدينة والعمليات'}
             </span>
-            <span className="hidden xs:inline text-[11px] font-num text-[#4ADE80] shrink-0">
+            <span className="hidden xs:inline landscape-phone:inline text-[11px] font-num text-[#4ADE80] shrink-0">
               +{formatNumber(totalRate)}/س
+            </span>
+            <span className="hidden landscape-phone:inline text-[10px] font-num text-sky-300 shrink-0">
+              · دفاع {formatNumber(defPower)}
             </span>
             {mobileExpanded ? (
               <ChevronDown className="w-4 h-4 text-slate-400 mr-auto shrink-0" />
@@ -407,6 +410,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               size="sm"
               icon={Target}
               onClick={() => onClaimQuest(priorityQuest.id)}
+              className="landscape-phone:!min-h-[28px] landscape-phone:!py-0.5 landscape-phone:!px-2.5 landscape-phone:!text-[11px]"
             >
               استلام
             </CommandButton>
@@ -415,6 +419,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               variant="primary"
               size="sm"
               onClick={() => onNavigate('build')}
+              className="landscape-phone:!min-h-[28px] landscape-phone:!py-0.5 landscape-phone:!px-2.5 landscape-phone:!text-[11px]"
             >
               البناء
             </CommandButton>
@@ -422,8 +427,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         </div>
       </div>
 
-      {/* Desktop (lg+): Collapsible 3-column hairline-divided command dock */}
-      <div className="hidden lg:block">
+      {/* Desktop (lg+ & non-landscape-phone): Collapsible 3-column hairline-divided command dock */}
+      <div className="hidden lg:block landscape-phone:hidden">
         {desktopMinimized ? (
           <div className="flex items-center justify-between py-0.5 text-xs">
             <div className="flex items-center gap-4 text-slate-300">

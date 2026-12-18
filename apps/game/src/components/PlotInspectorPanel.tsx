@@ -133,32 +133,32 @@ export const PlotInspectorPanel: React.FC<PlotInspectorPanelProps> = ({
           : BUILDABLE_TYPES;
 
     return (
-      <aside className="w-full lg:w-[375px] shrink-0 eci-surface-elevated border-t lg:border-t-0 lg:border-r border-slate-800 rounded-t-xl lg:rounded-none max-h-[82dvh] lg:max-h-full lg:h-full flex flex-col overflow-hidden">
-        <div className="lg:hidden w-12 h-1 rounded bg-slate-600/80 mx-auto mt-2 shrink-0" />
-        <div className="flex items-center justify-between px-4 py-3 eci-hairline-b shrink-0">
+      <aside className="w-full lg:w-[375px] landscape-phone:w-[272px] shrink-0 eci-surface-elevated border-t lg:border-t-0 lg:border-r landscape-phone:border-t-0 landscape-phone:border-r border-slate-800 rounded-t-xl lg:rounded-none landscape-phone:rounded-none max-h-[82dvh] lg:max-h-full landscape-phone:max-h-full lg:h-full landscape-phone:h-full flex flex-col overflow-hidden">
+        <div className="lg:hidden landscape-phone:hidden w-12 h-1 rounded bg-slate-600/80 mx-auto mt-2 shrink-0" />
+        <div className="flex items-center justify-between px-4 py-3 landscape-phone:px-3 landscape-phone:py-2 eci-hairline-b shrink-0">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
+            <h3 className="text-sm landscape-phone:text-xs font-bold text-slate-100">
               {isWallPlot
                 ? 'التحصينات الدفاعية'
                 : plot.isCoastal
                   ? 'موقع بحري تفاعلي'
                   : 'موقع بناء جديد'}
             </h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] landscape-phone:text-[10px] text-slate-400">
               {plot.districtName} · متاح للبناء
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 flex items-center justify-center rounded hover:bg-[#152542] text-slate-400 hover:text-slate-100"
+            className="w-9 h-9 landscape-phone:w-7 landscape-phone:h-7 flex items-center justify-center rounded hover:bg-[#152542] text-slate-400 hover:text-slate-100"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 divide-y divide-slate-800/85 overflow-y-auto flex-1">
+        <div className="p-4 landscape-phone:p-3 divide-y divide-slate-800/85 overflow-y-auto flex-1">
           {slotsFull && (
             <div className="pb-3 mb-1 text-xs text-amber-300">
               خانات البناء ممتلئة حاليًا ({state.buildQueue.length}/{maxSlots}). انتظر انتهاء عملية جارية أو استخدم بطاقة تسريع.
@@ -648,30 +648,30 @@ export const PlotInspectorPanel: React.FC<PlotInspectorPanelProps> = ({
   };
 
   return (
-    <aside className="w-full lg:w-[375px] shrink-0 eci-surface-elevated border-t lg:border-t-0 lg:border-r border-slate-800 rounded-t-xl lg:rounded-none max-h-[82dvh] lg:max-h-full lg:h-full flex flex-col overflow-hidden">
-      <div className="lg:hidden w-12 h-1 rounded bg-slate-600/80 mx-auto mt-2 shrink-0" />
-      <div className="flex items-center justify-between px-4 py-3 eci-hairline-b shrink-0">
+    <aside className="w-full lg:w-[375px] landscape-phone:w-[272px] shrink-0 eci-surface-elevated border-t lg:border-t-0 lg:border-r landscape-phone:border-t-0 landscape-phone:border-r border-slate-800 rounded-t-xl lg:rounded-none landscape-phone:rounded-none max-h-[82dvh] lg:max-h-full landscape-phone:max-h-full lg:h-full landscape-phone:h-full flex flex-col overflow-hidden">
+      <div className="lg:hidden landscape-phone:hidden w-12 h-1 rounded bg-slate-600/80 mx-auto mt-2 shrink-0" />
+      <div className="flex items-center justify-between px-4 py-3 landscape-phone:px-3 landscape-phone:py-2 eci-hairline-b shrink-0">
         <div>
-          <h3 className="text-sm font-bold text-slate-100">
+          <h3 className="text-sm landscape-phone:text-xs font-bold text-slate-100">
             {meta.name} · مستوى <span className="font-num text-amber-300">{building.level}</span>
           </h3>
-          <p className="text-[11px] text-slate-400">{plot.districtName}</p>
+          <p className="text-[11px] landscape-phone:text-[10px] text-slate-400">{plot.districtName}</p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="w-9 h-9 flex items-center justify-center rounded hover:bg-[#152542] text-slate-400 hover:text-slate-100"
+          className="w-9 h-9 landscape-phone:w-7 landscape-phone:h-7 flex items-center justify-center rounded hover:bg-[#152542] text-slate-400 hover:text-slate-100"
           aria-label="إغلاق"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="p-4 space-y-4 overflow-y-auto flex-1">
+      <div className="p-4 landscape-phone:p-3 space-y-4 landscape-phone:space-y-3 overflow-y-auto flex-1">
         <BuildingArtPreview
           type={building.type}
           adminConfig={state.adminConfig}
-          className="aspect-[4/3] w-full"
+          className="aspect-[4/3] landscape-phone:aspect-[16/9] w-full"
         />
         <p className="text-xs text-slate-300 leading-relaxed">{meta.shortDesc}</p>
 

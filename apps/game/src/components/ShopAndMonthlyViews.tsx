@@ -10,9 +10,9 @@ import {
   Crown,
   FileText,
   Gem,
+  Landmark,
   Lock,
   Shield,
-  ShoppingBag,
   Sparkles,
   Swords,
   Upload,
@@ -31,12 +31,15 @@ import {
   getActiveShieldEndsAt,
   getKsaDayKey,
   getPaymentMethodDiscountedSar,
+  getPaymentMethodMeta,
   getSecondsUntilKsaMidnight,
   getTotalGems,
   isAttackBoostActive,
   isDefenseBoostActive,
   isShieldActive,
+  ActivePaymentMethodId,
   GameState,
+  GemPackageConfig,
   OrderProductType,
   PaymentMethodId,
   SpeedUpTierId,
@@ -44,10 +47,10 @@ import {
 import { LegalPoliciesModal } from './LegalPoliciesModal';
 import {
   CommandButton,
-  CommandDivider,
-  CommandGroup,
-  CommandMetricRow,
+  CommandSectionBar,
   CommandStatusTag,
+  CommandTabRail,
+  CommandTelemetryStrip,
   PanelHeader,
 } from './PanelPrimitives';
 import { PaymentDestinationCard } from './PaymentDestinationCard';
@@ -76,6 +79,8 @@ interface CheckoutTarget {
   priceSar: number;
 }
 
+type PackCategoryId = 'all' | 'starter' | 'medium' | 'advanced' | 'large' | 'royal';
+
 type PendingPurchaseConfirm =
   | {
       kind: 'checkout';
@@ -83,6 +88,10 @@ type PendingPurchaseConfirm =
       details: string;
       priceLabel: string;
       target: CheckoutTarget;
+      gemPackMeta?: {
+        pack: GemPackageConfig;
+        rankLabel: string;
+      };
     }
   | {
       kind: 'speedup';
@@ -110,6 +119,53 @@ type PendingPurchaseConfirm =
       costGems: number;
     };
 
+function classifyGemPack(pack: GemPackageConfig): Exclude<PackCategoryId, 'all'> {
+  if (pack.id === 'pack-royal' || pack.baseGems >= 5000) return 'royal';
+  if (pack.id === 'pack-large' || pack.baseGems >= 2000) return 'large';
+  if (pack.id === 'pack-advanced' || pack.baseGems >= 1000) return 'advanced';
+  if (pack.id === 'pack-medium' || pack.baseGems >= 500) return 'medium';
+  return 'starter';
+}
+
+const PACK_RANK_META: Record<
+  Exclude<PackCategoryId, 'all'>,
+  { rankTitle: string; tierTone: 'neutral' | 'royal' | 'gold' }
+> = {
+  starter: { rankTitle: 'فئة تأسيسية', tierTone: 'neutral' },
+  medium: { rankTitle: 'فئة متوسطة', tierTone: 'neutral' },
+  advanced: { rankTitle: 'فئة متقدمة', tierTone: 'royal' },
+  large: { rankTitle: 'فئة قيادية كبيرة', tierTone: 'gold' },
+  royal: { rankTitle: 'الفئة الملكية · أعلى عائد', tierTone: 'gold' },
+};
+
+const GemTierEmblem: React.FC<{
+  category: Exclude<PackCategoryId, 'all'>;
+}> = ({ category }) => {
+  const isGold = category === 'royal' || category === 'large';
+  const isRoyal = category === 'advanced';
+  const frameClass = isGold
+    ? 'bg-[#171207] border-[#D4A338]/65 text-[#D4A338]'
+    : isRoyal
+      ? 'bg-[#0B1936] border-blue-500/55 text-sky-300'
+      : 'bg-[#0A1529] border-slate-700/80 text-amber-300';
+
+  return (
+    <div
+      className={`w-9 h-9 sm:w-10 sm:h-10 rounded-[3px] border flex items-center justify-center shrink-0 relative ${frameClass}`}
+      aria-hidden="true"
+    >
+      {category === 'royal' ? (
+        <Crown className="w-4 h-4 sm:w-5 sm:h-5" />
+      ) : (
+        <Gem className="w-4 h-4 sm:w-5 sm:h-5" />
+      )}
+      {isGold && (
+        <span className="absolute -top-0.5 -end-0.5 w-2 h-2 bg-[#D4A338] rounded-[1px]" />
+      )}
+    </div>
+  );
+};
+
 export const StoreView: React.FC<StoreViewProps> = ({
   state,
   now,
@@ -120,9 +176,10 @@ export const StoreView: React.FC<StoreViewProps> = ({
   onNavigateSupport,
 }) => {
   const [tab, setTab] = useState<'packages' | 'speedups' | 'buffs'>('packages');
+  const [packFilter, setPackFilter] = useState<PackCategoryId>('all');
   const [checkout, setCheckout] = useState<CheckoutTarget | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingPurchaseConfirm | null>(null);
-  const [payMethod, setPayMethod] = useState<PaymentMethodId>('apple_pay');
+  const [payMethod, setPayMethod] = useState<PaymentMethodId>('tap');
   const [transferRef, setTransferRef] = useState('');
   const [receiptName, setReceiptName] = useState<string | undefined>(undefined);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | undefined>(undefined);
@@ -140,6 +197,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
   });
 
   const totalGems = getTotalGems(state);
+  const freeGemsTotal = state.gemLedger.bonusGems + state.gemLedger.marketGems;
   const activeShieldEnd = getActiveShieldEndsAt(state, now);
   const shieldActive = isShieldActive(state, now);
   const atkActive = isAttackBoostActive(state, now);
@@ -151,12 +209,14 @@ export const StoreView: React.FC<StoreViewProps> = ({
       state.vipSubscription.expiresAt > now
   );
 
-  const enabledPaymentMethods = (Object.keys(PAYMENT_METHODS_META) as PaymentMethodId[]).filter(
+  const enabledPaymentMethods = (Object.keys(PAYMENT_METHODS_META) as ActivePaymentMethodId[]).filter(
     (mId) => state.adminConfig.paymentMethods?.[mId]?.enabled !== false
   );
-  const activePayMethod: PaymentMethodId = enabledPaymentMethods.includes(payMethod)
-    ? payMethod
-    : enabledPaymentMethods[0] ?? 'apple_pay';
+  const activePayMethod: ActivePaymentMethodId = enabledPaymentMethods.includes(
+    payMethod as ActivePaymentMethodId
+  )
+    ? (payMethod as ActivePaymentMethodId)
+    : enabledPaymentMethods[0] ?? 'tap';
   const checkoutDiscount = checkout
     ? getPaymentMethodDiscountedSar(checkout.priceSar, activePayMethod, state.adminConfig)
     : { finalSar: 0, discountPct: 0, enabled: true };
@@ -184,11 +244,9 @@ export const StoreView: React.FC<StoreViewProps> = ({
       setReceiptError('جميع وسائل الدفع متوقفة مؤقتًا من الإدارة.');
       return;
     }
-    if ((activePayMethod === 'bank_transfer' || activePayMethod === 'binance') && !receiptPreviewUrl) {
+    if (activePayMethod === 'binance' && !receiptPreviewUrl) {
       setReceiptError(
-        activePayMethod === 'binance'
-          ? 'يرجى إرفاق صورة إيصال تحويل بايننس لإتمام الطلب (رقم العملية المرجعي اختياري).'
-          : 'يرجى إرفاق صورة الفاتورة / إيصال التحويل لإتمام الطلب (رقم العملية المرجعي اختياري).'
+        'يرجى إرفاق صورة إيصال تحويل بايننس لإتمام الطلب (رقم العملية المرجعي اختياري).'
       );
       return;
     }
@@ -264,228 +322,413 @@ export const StoreView: React.FC<StoreViewProps> = ({
     }
   };
 
-  const totalPackCount = state.adminConfig.gemPackages.length;
+  const filteredGemPackages = state.adminConfig.gemPackages.filter((pack) =>
+    packFilter === 'all' ? true : classifyGemPack(pack) === packFilter
+  );
+
+  const confirmPackPricing =
+    pendingConfirm?.kind === 'checkout' && pendingConfirm.gemPackMeta
+      ? getPaymentMethodDiscountedSar(
+          pendingConfirm.gemPackMeta.pack.priceSar,
+          activePayMethod,
+          state.adminConfig
+        )
+      : null;
 
   return (
-    <div className="h-full overflow-y-auto p-3.5 sm:p-6 bg-[#060D1A]">
-      <div className="max-w-6xl mx-auto space-y-5 pb-8">
-        <PanelHeader
-          icon={ShoppingBag}
-          title="المتجر الرسمي والجواهر (ENGINORA GEMS)"
-          subtitle="اشحن الجواهر، اشترك في المستشار الذكي حكيم أو الباقة الشهرية VIP، واشترِ بطاقات التسريع ودروع الحماية."
-          rightSlot={
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
-              {[
-                { id: 'packages', label: 'الباقات والاشتراكات', icon: Gem },
-                { id: 'speedups', label: 'بطاقات التسريع (7 فئات)', icon: Zap },
-                { id: 'buffs', label: 'التعزيزات والدروع', icon: Shield },
-              ].map((t) => (
-                <CommandButton
-                  key={t.id}
-                  size="sm"
-                  variant={tab === t.id ? 'primary' : 'secondary'}
-                  selected={tab === t.id}
-                  icon={t.icon}
-                  onClick={() => setTab(t.id as typeof tab)}
-                >
-                  {t.label}
-                </CommandButton>
-              ))}
+    <div className="h-full overflow-y-auto bg-[#060D1A]">
+      <div className="max-w-6xl mx-auto min-h-full flex flex-col border-x border-slate-800/70 bg-[#060D1A]">
+        {/* Strategic Treasury Header */}
+        <header className="eci-console-bar px-3.5 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-[3px] bg-[#0B172C] border border-[#D4A338]/55 flex items-center justify-center shrink-0">
+              <Landmark className="w-5 h-5 text-[#D4A338]" />
             </div>
-          }
+            <div className="min-w-0 space-y-0.5">
+              <h2 className="text-base sm:text-lg font-bold text-slate-100 leading-tight truncate">
+                الخزينة الاستراتيجية
+              </h2>
+              <p className="text-[11px] text-slate-400 font-num truncate">
+                ENGINORA GEMS · 10 جواهر = 1 ريال سعودي · 1 دولار = 3.75 ريال
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 text-[11px] text-slate-400">
+            <span>دفتر نقاط التجارة منفصل عن الجواهر</span>
+          </div>
+        </header>
+
+        {/* Connected Treasury Telemetry Strip (Compact Horizontal — Zero Cards) */}
+        <CommandTelemetryStrip
+          columnsClassName="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+          items={[
+            {
+              id: 'total-gems',
+              label: 'إجمالي الجواهر',
+              icon: Gem,
+              value: formatNumber(totalGems),
+              unit: 'جوهرة',
+              tone: 'gold',
+            },
+            {
+              id: 'charged-gems',
+              label: 'جواهر الشحن',
+              icon: CreditCard,
+              value: formatNumber(state.gemLedger.chargedGems),
+              tone: 'neutral',
+            },
+            {
+              id: 'free-bonus-gems',
+              label: 'مجانية ومكافآت',
+              icon: Sparkles,
+              value: formatNumber(freeGemsTotal),
+              tone: 'royal',
+            },
+            {
+              id: 'market-gems',
+              label: 'جواهر السوق',
+              icon: Landmark,
+              value: formatNumber(state.gemLedger.marketGems),
+              tone: 'economy',
+            },
+            {
+              id: 'trade-points',
+              label: 'نقاط التجارة',
+              icon: Crown,
+              value: formatNumber(state.ledger.tradeBalance),
+              unit: 'نقطة',
+              tone: 'economy',
+            },
+          ]}
         />
 
-        {/* Unified Hairline Financial Ledgers Bar (§8-§23) */}
-        <section className="eci-surface rounded-lg border border-slate-800/90 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-800/85 text-xs">
-          <div className="p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <Gem className="w-5 h-5 text-amber-300 shrink-0" />
-                <div>
-                  <div className="font-bold text-sm text-amber-300">محفظة ENGINORA GEMS</div>
-                  <div className="text-[11px] text-slate-400 font-num">
-                    10 جواهر = 1 ريال سعودي · 1 دولار = 3.75 ريال
-                  </div>
-                </div>
-              </div>
-              <div className="text-left">
-                <div className="text-[10px] text-slate-400">الإجمالي المتاح</div>
-                <div className="text-lg sm:text-xl font-num font-bold text-amber-300">
-                  {formatNumber(totalGems)} جوهرة
-                </div>
-              </div>
-            </div>
+        {/* Connected Top Section Navigation Rail */}
+        <CommandTabRail<'packages' | 'speedups' | 'buffs'>
+          accent="gold"
+          activeId={tab}
+          onChange={setTab}
+          className="shrink-0"
+          items={[
+            {
+              id: 'packages',
+              label: 'باقات الجواهر والاشتراكات',
+              icon: Gem,
+              badge: state.adminConfig.gemPackages.length,
+            },
+            {
+              id: 'speedups',
+              label: 'بطاقات التسريع',
+              icon: Zap,
+              badge: 7,
+            },
+            {
+              id: 'buffs',
+              label: 'التعزيزات والدروع',
+              icon: Shield,
+            },
+          ]}
+        />
 
-            <div className="grid grid-cols-3 divide-x divide-x-reverse divide-slate-800/85 border-t border-slate-800/80 pt-2.5 font-num text-center">
-              <div className="px-2">
-                <div className="text-[10px] text-slate-400">جواهر الشحن</div>
-                <div className="font-bold text-slate-100 mt-0.5">
-                  {formatNumber(state.gemLedger.chargedGems)}
-                </div>
-              </div>
-              <div className="px-2">
-                <div className="text-[10px] text-slate-400">الجواهر الإضافية</div>
-                <div className="font-bold text-sky-300 mt-0.5">
-                  {formatNumber(state.gemLedger.bonusGems)}
-                </div>
-              </div>
-              <div className="px-2">
-                <div className="text-[10px] text-slate-400">جواهر السوق</div>
-                <div className="font-bold text-emerald-300 mt-0.5">
-                  {formatNumber(state.gemLedger.marketGems)}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-4 flex flex-col justify-between gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <Sparkles className="w-5 h-5 text-emerald-300 shrink-0" />
-                <div>
-                  <div className="font-bold text-sm text-emerald-300">
-                    رصيد نقاط التجارة (دفتر منفصل تمامًا)
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    لا يُدمج أبدًا مع ENGINORA GEMS · يُكتسب حصريًا من مبيعات الموارد في السوق الرسمي
-                  </div>
-                </div>
-              </div>
-              <div className="text-lg font-num font-bold text-emerald-300 shrink-0">
-                {formatNumber(state.ledger.tradeBalance)} نقطة
-              </div>
-            </div>
-
-            <div className="border-t border-slate-800/80 pt-2 text-[11px] text-slate-300 leading-relaxed">
-              تُحتسب نقاط التجارة وفق مبيعات الموارد الأساسية في سوق التجارة (بدءًا من المبنى الرئيسي مستوى 10) دون احتساب موارد النفط والغاز أو الإمدادات البحرية، وتبقى مفصولة تمامًا عن محفظة الجواهر.
-            </div>
-          </div>
-        </section>
-
-        {/* TAB 1: Gem Packages & Subscriptions + Checkout */}
+        {/* TAB 1: Gem Supply Ledger & Subscriptions */}
         {tab === 'packages' && (
-          <div className="space-y-6">
-            {/* Tiered Gem Packs */}
-            <CommandGroup
-              title="باقات شحن ENGINORA GEMS (بالريال السعودي)"
-              subtitle="اختر الباقة لعرض ملخص التأكيد قبل إرسال طلب الشحن الرسمي"
-              icon={Gem}
+          <div className="flex-1 flex flex-col text-xs">
+            {/* Horizontal Package Tier Classification Rail */}
+            <div
+              role="tablist"
+              aria-label="تصنيف باقات الجواهر"
+              className="bg-[#071020] border-b border-slate-800/90 flex items-stretch overflow-x-auto no-scrollbar shrink-0"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {state.adminConfig.gemPackages.map((pack, idx) => {
+              {(
+                [
+                  { id: 'all', label: 'جميع الفئات' },
+                  { id: 'starter', label: 'المبتدئة' },
+                  { id: 'medium', label: 'المتوسطة' },
+                  { id: 'advanced', label: 'المتقدمة' },
+                  { id: 'large', label: 'الكبيرة' },
+                  { id: 'royal', label: 'الملكية' },
+                ] as const
+              ).map((cat) => {
+                const active = packFilter === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setPackFilter(cat.id)}
+                    className={`min-h-[40px] px-3.5 sm:px-4 py-2 text-[11px] font-bold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                      active
+                        ? 'border-b-[#D4A338] text-amber-200 bg-[#0B172C]'
+                        : 'border-b-transparent text-slate-400 hover:text-slate-200 hover:bg-[#091428]'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Desktop Ledger Column Headers */}
+            <div className="hidden md:grid grid-cols-12 items-center px-6 py-2 bg-[#081224] border-b border-slate-800/90 text-[11px] font-bold text-slate-400">
+              <div className="col-span-4">الباقة والرتبة</div>
+              <div className="col-span-3">الأساسي والإضافي المجاني</div>
+              <div className="col-span-2">الإجمالي النهائي</div>
+              <div className="col-span-2">السعر (ر.س)</div>
+              <div className="col-span-1 text-end">الإجراء</div>
+            </div>
+
+            {/* Strategic Supply Rows (Non-Card Architecture) */}
+            <div className="divide-y divide-slate-800/80 border-b border-slate-800/90">
+              {filteredGemPackages.length === 0 ? (
+                <div className="px-3.5 sm:px-6 py-5 text-slate-400 text-[11px]">
+                  لا توجد باقات متاحة ضمن هذا التصنيف حاليًا.
+                </div>
+              ) : (
+                filteredGemPackages.map((pack, idx) => {
+                  const category = classifyGemPack(pack);
+                  const rankMeta = PACK_RANK_META[category];
                   const totalPackGems = pack.baseGems + pack.bonusGems;
-                  const isTopTier = idx === totalPackCount - 1;
-                  const isHighTier = idx >= Math.max(1, totalPackCount - 2) && !isTopTier;
+                  const bonusPct =
+                    pack.baseGems > 0 && pack.bonusGems > 0
+                      ? Math.round((pack.bonusGems / pack.baseGems) * 100)
+                      : 0;
+                  const isRoyal = category === 'royal';
+                  const isElevated = category === 'royal' || category === 'large';
+                  const rowNumber = String(idx + 1).padStart(2, '0');
+
                   return (
                     <div
                       key={pack.id}
-                      className={`rounded-lg p-4 flex flex-col justify-between gap-3.5 transition-colors border ${
-                        isTopTier
-                          ? 'eci-surface-elevated border-amber-400/70 border-r-[3px] border-r-amber-400'
-                          : isHighTier
-                            ? 'eci-surface border-sky-500/45 border-r-[3px] border-r-sky-400'
-                            : 'eci-surface border-slate-800/90 hover:border-slate-700'
+                      className={`px-3.5 sm:px-6 py-3 transition-colors ${
+                        isRoyal
+                          ? 'bg-[#0D182E] hover:bg-[#101F3B]'
+                          : isElevated
+                            ? 'bg-[#091426] hover:bg-[#0C1A33]'
+                            : 'bg-[#060D1A] hover:bg-[#091529]'
                       }`}
                     >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-slate-100">
-                            {pack.name}
+                      {/* Desktop Structured Supply Row */}
+                      <div className="hidden md:grid grid-cols-12 items-center gap-3">
+                        <div className="col-span-4 flex items-center gap-3 min-w-0">
+                          <span className="font-num text-[11px] font-bold text-slate-500 w-5 shrink-0">
+                            {rowNumber}
                           </span>
-                          <div className="flex items-center gap-1.5">
-                            {isTopTier && (
-                              <CommandStatusTag tone="gold">الأكثر قيمة</CommandStatusTag>
-                            )}
-                            {isHighTier && (
-                              <CommandStatusTag tone="royal">فئة متقدمة</CommandStatusTag>
-                            )}
-                            <CommandStatusTag tone="neutral">
-                              <span className="font-num">{pack.priceSar} ريال</span>
-                            </CommandStatusTag>
+                          <GemTierEmblem category={category} />
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`text-sm font-bold truncate ${
+                                  isRoyal ? 'text-amber-300' : 'text-slate-100'
+                                }`}
+                              >
+                                {pack.name}
+                              </span>
+                              {isElevated && (
+                                <span className="text-[10px] font-bold text-[#D4A338] whitespace-nowrap">
+                                  {isRoyal ? '· مميزة' : '· قيمة عالية'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {rankMeta.rankTitle}
+                            </div>
                           </div>
                         </div>
 
-                        <div className="text-2xl font-num font-bold text-amber-300">
-                          {formatNumber(totalPackGems)}{' '}
-                          <span className="text-xs font-normal text-slate-300">جوهرة</span>
+                        <div className="col-span-3 font-num space-y-0.5">
+                          <div className="text-slate-200">
+                            أساسي: <span className="font-bold">{formatNumber(pack.baseGems)}</span>
+                          </div>
+                          <div className="text-[11px]">
+                            {pack.bonusGems > 0 ? (
+                              <span className="text-emerald-300 font-bold">
+                                + {formatNumber(pack.bonusGems)} مجانية (+{bonusPct}%)
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">بدون مكافأة إضافية</span>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="text-[11px] text-slate-300 font-num flex flex-wrap gap-2 pt-1 border-t border-slate-800/75">
-                          <span>أساسي: {formatNumber(pack.baseGems)}</span>
-                          {pack.bonusGems > 0 && (
-                            <span className="text-emerald-300 font-bold">
-                              + {formatNumber(pack.bonusGems)} إضافية مجانًا
-                            </span>
-                          )}
+                        <div className="col-span-2 flex items-center gap-1.5 font-num">
+                          <Gem
+                            className={`w-4 h-4 shrink-0 ${
+                              isElevated ? 'text-[#D4A338]' : 'text-amber-300'
+                            }`}
+                          />
+                          <span
+                            className={`text-base font-bold ${
+                              isRoyal ? 'text-[#D4A338]' : 'text-amber-300'
+                            }`}
+                          >
+                            {formatNumber(totalPackGems)}
+                          </span>
+                          <span className="text-[11px] text-slate-400">جوهرة</span>
+                        </div>
+
+                        <div className="col-span-2 font-num">
+                          <span className="text-sm font-bold text-slate-100">
+                            {formatNumber(pack.priceSar)}
+                          </span>{' '}
+                          <span className="text-[11px] text-slate-400">ريال</span>
+                        </div>
+
+                        <div className="col-span-1 flex justify-end">
+                          <CommandButton
+                            variant={isElevated ? 'economy' : 'primary'}
+                            size="xs"
+                            icon={CreditCard}
+                            onClick={() =>
+                              setPendingConfirm({
+                                kind: 'checkout',
+                                title: pack.name,
+                                details: `${formatNumber(pack.baseGems)} جوهرة أساسية${
+                                  pack.bonusGems > 0
+                                    ? ` + ${formatNumber(pack.bonusGems)} جوهرة مجانية`
+                                    : ''
+                                }`,
+                                priceLabel: `${formatNumber(pack.priceSar)} ريال سعودي`,
+                                target: {
+                                  productType: 'gem_package',
+                                  productId: pack.id,
+                                  title: `${pack.name} (${formatNumber(totalPackGems)} جوهرة)`,
+                                  priceSar: pack.priceSar,
+                                },
+                                gemPackMeta: {
+                                  pack,
+                                  rankLabel: rankMeta.rankTitle,
+                                },
+                              })
+                            }
+                          >
+                            شراء
+                          </CommandButton>
                         </div>
                       </div>
 
-                      <CommandButton
-                        variant={isTopTier ? 'economy' : 'primary'}
-                        size="md"
-                        fullWidth
-                        icon={CreditCard}
-                        onClick={() =>
-                          setPendingConfirm({
-                            kind: 'checkout',
-                            title: pack.name,
-                            details: `${formatNumber(pack.baseGems)} جوهرة أساسية${
-                              pack.bonusGems > 0 ? ` + ${formatNumber(pack.bonusGems)} جوهرة مجانية` : ''
-                            }`,
-                            priceLabel: `${pack.priceSar} ريال سعودي`,
-                            target: {
-                              productType: 'gem_package',
-                              productId: pack.id,
-                              title: `${pack.name} (${formatNumber(totalPackGems)} جوهرة)`,
-                              priceSar: pack.priceSar,
-                            },
-                          })
-                        }
-                      >
-                        شراء الباقة ({pack.priceSar} ريال)
-                      </CommandButton>
+                      {/* Mobile Responsive Supply Row (Zero Horizontal Scroll, Zero Card Soup) */}
+                      <div className="md:hidden space-y-2.5">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <GemTierEmblem category={category} />
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`text-sm font-bold truncate ${
+                                    isRoyal ? 'text-amber-300' : 'text-slate-100'
+                                  }`}
+                                >
+                                  {pack.name}
+                                </span>
+                                {isElevated && (
+                                  <span className="text-[10px] font-bold text-[#D4A338] whitespace-nowrap">
+                                    {isRoyal ? '· ملكية' : '· مميزة'}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {rankMeta.rankTitle}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-end shrink-0 font-num">
+                            <div className="text-base font-bold text-amber-300 leading-tight">
+                              {formatNumber(totalPackGems)}
+                            </div>
+                            <div className="text-[10px] text-slate-400">إجمالي الجواهر</div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/65">
+                          <div className="font-num text-[11px] flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+                            <span className="text-slate-300">
+                              أساسي: {formatNumber(pack.baseGems)}
+                            </span>
+                            {pack.bonusGems > 0 && (
+                              <span className="text-emerald-300 font-bold">
+                                +{formatNumber(pack.bonusGems)} مجانية
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <span className="font-num text-xs font-bold text-slate-100">
+                              {formatNumber(pack.priceSar)} ريال
+                            </span>
+                            <CommandButton
+                              variant={isElevated ? 'economy' : 'primary'}
+                              size="xs"
+                              icon={CreditCard}
+                              onClick={() =>
+                                setPendingConfirm({
+                                  kind: 'checkout',
+                                  title: pack.name,
+                                  details: `${formatNumber(pack.baseGems)} جوهرة أساسية${
+                                    pack.bonusGems > 0
+                                      ? ` + ${formatNumber(pack.bonusGems)} جوهرة مجانية`
+                                      : ''
+                                  }`,
+                                  priceLabel: `${formatNumber(pack.priceSar)} ريال سعودي`,
+                                  target: {
+                                    productType: 'gem_package',
+                                    productId: pack.id,
+                                    title: `${pack.name} (${formatNumber(totalPackGems)} جوهرة)`,
+                                    priceSar: pack.priceSar,
+                                  },
+                                  gemPackMeta: {
+                                    pack,
+                                    rankLabel: rankMeta.rankTitle,
+                                  },
+                                })
+                              }
+                            >
+                              شراء
+                            </CommandButton>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   );
-                })}
-              </div>
-            </CommandGroup>
+                })
+              )}
+            </div>
 
-            {/* Hakim & VIP Subscriptions */}
-            <CommandGroup
-              title="الاشتراكات القيادية والامتيازات الشهرية"
+            {/* Leadership Subscriptions (Border-Divided Dual Sectors) */}
+            <CommandSectionBar
               icon={Crown}
-            >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-                <div className="eci-surface-elevated p-4 sm:p-5 rounded-lg border border-amber-500/45 border-r-[3px] border-r-amber-400 flex flex-col justify-between gap-3.5">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-base font-bold text-amber-300 flex items-center gap-2">
-                        <Sparkles className="w-5 h-5" />
-                        <span>المستشار الذكي «حكيم»</span>
-                      </span>
-                      <CommandStatusTag tone="gold">
-                        <span className="font-num">
-                          {formatNumber(state.adminConfig.hakimPriceSar)} ريال /{' '}
-                          {state.adminConfig.hakimDurationDays} يومًا
-                        </span>
-                      </CommandStatusTag>
-                    </div>
-                    <p className="text-slate-300 leading-relaxed">
-                      يرفع الطوابير إلى 4 بناء + 2 بحث، يضيف +5% حصة سوق شهرية (حتى 35%)، يسمح بنشر عرضين نشطين في السوق، وينفذ التطوير والأبحاث والأسطول وغارات حقول الموارد تلقائيًا. بدون تجديد تلقائي.
-                    </p>
-                    {state.smartBotActive && state.smartBotExpiresAt && (
-                      <CommandMetricRow
-                        label="حالة الاشتراك"
-                        value={`نشط · متبقي ${formatDuration((state.smartBotExpiresAt - now) / 1000)}`}
-                        valueTone="economy"
-                      />
-                    )}
+              title="الاشتراكات القيادية والامتيازات الشهرية"
+              meta="تفعيل يدوي بدون تجديد تلقائي"
+            />
+            <div className="grid grid-cols-1 md:grid-cols-2 border-b border-slate-800/90 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-slate-800/85">
+              {/* Hakim Subscription */}
+              <div className="px-3.5 sm:px-6 py-4 flex flex-col justify-between gap-3 bg-[#071020]">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      <span>المستشار الذكي «حكيم»</span>
+                    </span>
+                    <span className="font-num text-xs font-bold text-slate-100">
+                      {formatNumber(state.adminConfig.hakimPriceSar)} ريال /{' '}
+                      {state.adminConfig.hakimDurationDays} يومًا
+                    </span>
                   </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    يرفع الطوابير إلى 4 بناء + 2 بحث، يضيف +5% حصة سوق شهرية (حتى 35%)، يسمح بنشر عرضين نشطين في السوق، وينفذ التطوير والأبحاث والأسطول وغارات حقول الموارد تلقائيًا.
+                  </p>
+                </div>
 
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/75">
+                  <span className="text-[11px] font-num text-emerald-300">
+                    {state.smartBotActive && state.smartBotExpiresAt
+                      ? `نشط · متبقي ${formatDuration((state.smartBotExpiresAt - now) / 1000)}`
+                      : 'غير مفعل حاليًا'}
+                  </span>
                   <CommandButton
                     variant="economy"
-                    size="md"
-                    fullWidth
+                    size="xs"
                     icon={Sparkles}
                     onClick={() =>
                       setPendingConfirm({
@@ -502,40 +745,38 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       })
                     }
                   >
-                    {state.smartBotActive ? 'تمديد اشتراك حكيم (+90 يومًا)' : 'طلب تفعيل المستشار حكيم'}
+                    {state.smartBotActive ? 'تمديد الاشتراك' : 'طلب التفعيل'}
                   </CommandButton>
                 </div>
+              </div>
 
-                <div className="eci-surface-elevated p-4 sm:p-5 rounded-lg border border-sky-500/45 border-r-[3px] border-r-sky-400 flex flex-col justify-between gap-3.5">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-base font-bold text-sky-300 flex items-center gap-2">
-                        <Crown className="w-5 h-5 text-amber-300" />
-                        <span>الباقة الشهرية VIP</span>
-                      </span>
-                      <CommandStatusTag tone="royal">
-                        <span className="font-num">
-                          {state.adminConfig.vipPriceUsd}$ ({state.adminConfig.vipPriceSar} ريال) /{' '}
-                          {state.adminConfig.vipDurationDays} يومًا
-                        </span>
-                      </CommandStatusTag>
-                    </div>
-                    <p className="text-slate-300 leading-relaxed">
-                      تفتح المسار الإضافي اليومي لمدة 30 يومًا في الباقة الشهرية (موارد إضافية + جواهر في اليوم 30 + بطاقات تسريع مميزة) بالتوقيت العالمي UTC (تبدأ دورة اليوم عند 21:00 UTC). بدون تجديد تلقائي.
-                    </p>
-                    {vipActive && state.vipSubscription.expiresAt && (
-                      <CommandMetricRow
-                        label="حالة VIP"
-                        value={`نشط · متبقي ${formatDuration((state.vipSubscription.expiresAt - now) / 1000)}`}
-                        valueTone="economy"
-                      />
-                    )}
+              {/* VIP Monthly Pass */}
+              <div className="px-3.5 sm:px-6 py-4 flex flex-col justify-between gap-3 bg-[#060D1A]">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-sky-300 flex items-center gap-2">
+                      <Crown className="w-4 h-4 text-[#D4A338] shrink-0" />
+                      <span>الباقة الشهرية VIP</span>
+                    </span>
+                    <span className="font-num text-xs font-bold text-slate-100">
+                      {state.adminConfig.vipPriceUsd}$ ({state.adminConfig.vipPriceSar} ريال) /{' '}
+                      {state.adminConfig.vipDurationDays} يومًا
+                    </span>
                   </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    تفتح المسار الإضافي اليومي لمدة 30 يومًا في الباقة الشهرية (موارد إضافية + 100 جوهرة في اليوم 30 + بطاقات تسريع مميزة) بتوقيت UTC (21:00 UTC).
+                  </p>
+                </div>
 
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/75">
+                  <span className="text-[11px] font-num text-sky-300">
+                    {vipActive && state.vipSubscription.expiresAt
+                      ? `نشط · متبقي ${formatDuration((state.vipSubscription.expiresAt - now) / 1000)}`
+                      : 'المسار الإضافي مغلق'}
+                  </span>
                   <CommandButton
                     variant="primary"
-                    size="md"
-                    fullWidth
+                    size="xs"
                     icon={Crown}
                     onClick={() =>
                       setPendingConfirm({
@@ -552,50 +793,54 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       })
                     }
                   >
-                    {vipActive ? 'تمديد VIP (+30 يومًا)' : 'طلب تفعيل VIP الشهرية'}
+                    {vipActive ? 'تمديد VIP' : 'طلب التفعيل'}
                   </CommandButton>
                 </div>
               </div>
-            </CommandGroup>
+            </div>
 
-            {/* Active Payment Methods Preview (from Admin Config) */}
+            {/* Active Payment Methods Strip (Connected Border-Divided Band) */}
             {!checkout && (
-              <CommandGroup
-                title="وسائل الدفع المفعّلة حاليًا"
-                subtitle="تُحدَّث تلقائيًا من لوحة الإدارة وتظهر تفاصيل التحويل فور اختيار أي باقة"
-                icon={CreditCard}
-              >
+              <>
+                <CommandSectionBar
+                  icon={CreditCard}
+                  title="وسائل الدفع المعتمدة"
+                  subtitle="بوابة Tap Payments الإلكترونية أو Binance وفق إعدادات الإدارة"
+                  meta={`${enabledPaymentMethods.length} مفعّلة`}
+                />
                 {enabledPaymentMethods.length === 0 ? (
-                  <div className="p-3 rounded-lg border border-rose-500/45 bg-rose-950/40 text-rose-200 text-xs flex items-center gap-2">
+                  <div className="px-3.5 sm:px-6 py-3 border-b border-rose-500/40 bg-rose-950/30 text-rose-200 flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                     <span>جميع وسائل الدفع متوقفة مؤقتًا من الإدارة. يرجى التواصل مع الدعم الفني.</span>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 border-b border-slate-800/90 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800/80 bg-[#071020]">
                     {enabledPaymentMethods.map((mId) => {
                       const meta = PAYMENT_METHODS_META[mId];
                       const cfg = state.adminConfig.paymentMethods?.[mId];
                       const discountPct = Number(cfg?.discountPct ?? 0);
                       const detailLabel =
-                        cfg?.bankOrNetwork?.trim() ||
-                        cfg?.accountTitle?.trim() ||
-                        cfg?.accountNumber?.trim() ||
-                        cfg?.ibanOrAddress?.trim() ||
-                        'مفعّل — متاح عند الدفع';
+                        mId === 'tap'
+                          ? cfg?.instructions?.trim() ||
+                            (cfg?.mode === 'live'
+                              ? 'مدى · Apple Pay · البطاقات (تشغيل مباشر)'
+                              : 'مدى · Apple Pay · البطاقات (الوضع التجريبي)')
+                          : cfg?.bankOrNetwork?.trim() ||
+                            cfg?.accountTitle?.trim() ||
+                            cfg?.accountNumber?.trim() ||
+                            cfg?.ibanOrAddress?.trim() ||
+                            'مفعّل — متاح عند الدفع';
 
                       return (
-                        <div
-                          key={mId}
-                          className="eci-surface p-3 rounded-lg border border-slate-800/90 space-y-1"
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="font-bold text-slate-100">{meta.name}</span>
+                        <div key={mId} className="px-3.5 sm:px-4 py-2.5 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-100 text-xs">{meta.name}</span>
                             {discountPct > 0 ? (
-                              <CommandStatusTag tone="economy">
-                                <span className="font-num">خصم {discountPct}%</span>
-                              </CommandStatusTag>
+                              <span className="font-num text-[10px] font-bold text-emerald-300">
+                                خصم {discountPct}%
+                              </span>
                             ) : (
-                              <CommandStatusTag tone="royal">مفعّل</CommandStatusTag>
+                              <span className="text-[10px] font-bold text-sky-300">مفعّل</span>
                             )}
                           </div>
                           <div className="text-[11px] text-slate-400 truncate">{detailLabel}</div>
@@ -604,16 +849,16 @@ export const StoreView: React.FC<StoreViewProps> = ({
                     })}
                   </div>
                 )}
-              </CommandGroup>
+              </>
             )}
 
-            {/* Checkout Form Panel when item selected */}
+            {/* Active Checkout Form (Real Order Submission + PaymentDestinationCard) */}
             {checkout && (
               <form
                 onSubmit={submitCheckout}
-                className="eci-surface-elevated p-5 rounded-lg border border-amber-400/65 space-y-4 text-xs"
+                className="bg-[#091428] border-b border-amber-500/40 px-3.5 sm:px-6 py-4 space-y-4 text-xs"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/90">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/90">
                   <div>
                     <div className="text-sm font-bold text-amber-300">
                       إتمام طلب الدفع: {checkout.title}
@@ -629,7 +874,11 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       ) : (
                         <span>المبلغ المطلوب: {checkout.priceSar} ريال سعودي</span>
                       )}
-                      <span>· الحالة الابتدائية: قيد المراجعة</span>
+                      <span>
+                        {activePayMethod === 'tap'
+                          ? '· التفعيل تلقائي فور التحقق من الدفع'
+                          : '· الحالة الابتدائية: قيد المراجعة'}
+                      </span>
                     </div>
                   </div>
                   <CommandButton
@@ -643,13 +892,13 @@ export const StoreView: React.FC<StoreViewProps> = ({
                 </div>
 
                 {enabledPaymentMethods.length === 0 ? (
-                  <div className="p-3 rounded border border-rose-500/50 bg-rose-950/40 text-rose-200 flex items-center gap-2">
+                  <div className="p-3 border border-rose-500/50 bg-rose-950/40 text-rose-200 flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                     <span>جميع وسائل الدفع متوقفة مؤقتًا من الإدارة. يرجى التواصل مع الدعم الفني.</span>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    {(Object.keys(PAYMENT_METHODS_META) as PaymentMethodId[]).map((mId) => {
+                  <div className="grid grid-cols-1 sm:grid-cols-2 border border-slate-800 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800">
+                    {(Object.keys(PAYMENT_METHODS_META) as ActivePaymentMethodId[]).map((mId) => {
                       const pm = PAYMENT_METHODS_META[mId];
                       const pmPricing = getPaymentMethodDiscountedSar(
                         checkout.priceSar,
@@ -662,29 +911,32 @@ export const StoreView: React.FC<StoreViewProps> = ({
                           key={mId}
                           type="button"
                           disabled={!pmPricing.enabled}
-                          onClick={() => setPayMethod(mId)}
-                          className={`min-h-[68px] p-3 rounded-md border text-right transition-colors flex flex-col justify-between gap-1 ${
+                          onClick={() => {
+                            setReceiptError(null);
+                            setPayMethod(mId);
+                          }}
+                          className={`min-h-[64px] p-3 text-right transition-colors flex flex-col justify-between gap-1 cursor-pointer ${
                             !pmPricing.enabled
-                              ? 'bg-[#070D19] border-slate-800 text-slate-500 opacity-60 cursor-not-allowed'
+                              ? 'bg-[#070D19] text-slate-500 opacity-60 cursor-not-allowed'
                               : selected
-                                ? 'bg-[#10203D] border-amber-400 border-r-[3px] border-r-amber-400 text-slate-100'
-                                : 'eci-surface-inset border-slate-800 text-slate-300 hover:border-slate-600'
+                                ? 'bg-[#0E203F] shadow-[inset_0_2px_0_#D4A338] text-slate-100'
+                                : 'bg-[#060D1A] text-slate-300 hover:bg-[#091529]'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1.5">
-                            <span className="font-bold text-sm">{pm.name}</span>
+                            <span className="font-bold text-xs">{pm.name}</span>
                             {!pmPricing.enabled ? (
-                              <CommandStatusTag tone="danger">متوقف</CommandStatusTag>
+                              <span className="text-[10px] font-bold text-rose-400">متوقف</span>
                             ) : pmPricing.discountPct > 0 ? (
-                              <CommandStatusTag tone="economy">
-                                <span className="font-num">خصم {pmPricing.discountPct}%</span>
-                              </CommandStatusTag>
+                              <span className="font-num text-[10px] font-bold text-emerald-300">
+                                خصم {pmPricing.discountPct}%
+                              </span>
                             ) : null}
                           </div>
                           <div className="text-[11px] text-slate-400 leading-snug">{pm.subtitle}</div>
                           {pmPricing.enabled && pmPricing.discountPct > 0 && (
                             <div className="text-[11px] font-num font-bold text-emerald-300">
-                              السعر: {pmPricing.finalSar} ريال
+                              {pmPricing.finalSar} ريال
                             </div>
                           )}
                         </button>
@@ -699,67 +951,69 @@ export const StoreView: React.FC<StoreViewProps> = ({
                   amountSar={checkoutDiscount.finalSar}
                 />
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-slate-300 mb-1.5">
-                      رقم العملية المرجعي <span className="text-slate-400">(اختياري)</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={transferRef}
-                      onChange={(e) => setTransferRef(e.target.value)}
-                      placeholder="اختياري — المهم إرفاق صورة الفاتورة"
-                      className="w-full min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700/85 focus:border-amber-400/70 outline-none text-slate-100 font-num"
-                    />
-                  </div>
+                {activePayMethod === 'binance' && (
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-slate-300 mb-1.5">
+                          رقم العملية المرجعي <span className="text-slate-400">(اختياري)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={transferRef}
+                          onChange={(e) => setTransferRef(e.target.value)}
+                          placeholder="اختياري — المهم إرفاق صورة الفاتورة"
+                          className="w-full min-h-[40px] px-3 py-2 rounded-[3px] bg-[#050B16] border border-slate-700/85 focus:border-amber-400/70 outline-none text-slate-100 font-num"
+                        />
+                      </div>
 
-                  <div>
-                    <label className="block text-slate-300 mb-1.5">
-                      صورة الفاتورة / إيصال الدفع{' '}
-                      {activePayMethod === 'bank_transfer' || activePayMethod === 'binance'
-                        ? '(مطلوبة)'
-                        : '(اختيارية — يُفضّل إرفاقها)'}
-                    </label>
-                    <label className="min-h-[42px] px-3 py-2 rounded-md bg-[#050B16] border border-slate-700/85 hover:border-sky-400 text-slate-200 flex items-center justify-between gap-2 cursor-pointer">
-                      <span className="truncate">{receiptName ?? 'اختر صورة الفاتورة (PNG/JPG/WEBP)...'}</span>
-                      <Upload className="w-4 h-4 text-sky-300 shrink-0" />
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={handleReceiptChange}
-                        className="hidden"
-                      />
-                    </label>
-                    {receiptError && (
-                      <div className="text-rose-400 mt-1">{receiptError}</div>
-                    )}
-                  </div>
-                </div>
-
-                {receiptPreviewUrl && (
-                  <div className="flex items-center gap-3 p-2.5 rounded-md eci-surface-inset border border-slate-800">
-                    <img
-                      src={receiptPreviewUrl}
-                      alt="معاينة الإيصال"
-                      className="w-16 h-16 rounded object-cover border border-slate-700"
-                    />
-                    <div className="text-[11px] text-emerald-300">
-                      تم إرفاق صورة الفاتورة بنجاح ({receiptName}) — سيتم مراجعتها وتفعيل الطلب.
+                      <div>
+                        <label className="block text-slate-300 mb-1.5">
+                          صورة الفاتورة / إيصال الدفع (مطلوبة)
+                        </label>
+                        <label className="min-h-[40px] px-3 py-2 rounded-[3px] bg-[#050B16] border border-slate-700/85 hover:border-sky-400 text-slate-200 flex items-center justify-between gap-2 cursor-pointer">
+                          <span className="truncate">{receiptName ?? 'اختر صورة الفاتورة (PNG/JPG/WEBP)...'}</span>
+                          <Upload className="w-4 h-4 text-sky-300 shrink-0" />
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleReceiptChange}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                     </div>
-                  </div>
+
+                    {receiptPreviewUrl && (
+                      <div className="flex items-center gap-3 p-2.5 bg-[#071020] border border-slate-800">
+                        <img
+                          src={receiptPreviewUrl}
+                          alt="معاينة الإيصال"
+                          className="w-14 h-14 rounded-[3px] object-cover border border-slate-700"
+                        />
+                        <div className="text-[11px] text-emerald-300">
+                          تم إرفاق صورة الفاتورة بنجاح ({receiptName}) — سيتم مراجعتها وتفعيل الطلب.
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
-                <div className="p-3 rounded-md bg-amber-950/20 border border-amber-500/35 text-amber-100 text-[11px] leading-relaxed space-y-1.5">
+                {receiptError && (
+                  <div className="text-rose-400 text-[11px] font-semibold">{receiptError}</div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-amber-200">
                   <div>
-                    تنبيه هام: جميع المشتريات الرقمية والباقات والجواهر داخل اللعبة نهائية و<strong>غير قابلة للاسترداد المالي</strong>، واللعبة ترفيهية ولا تقدم أي وعود بتحقيق دخل أو أرباح.
+                    جميع المشتريات الرقمية نهائية و<strong>غير قابلة للاسترداد المالي</strong>.
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowPoliciesModal(true)}
-                    className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 underline font-semibold"
+                    className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 underline font-semibold cursor-pointer"
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    <span>مراجعة سياسة الخصوصية والشروط الكاملة</span>
+                    <span>مراجعة الشروط الكاملة</span>
                   </button>
                 </div>
 
@@ -773,16 +1027,21 @@ export const StoreView: React.FC<StoreViewProps> = ({
                   icon={Check}
                 >
                   {submittingOrder
-                    ? 'جارٍ إرسال الطلب وحفظه في قاعدة البيانات...'
-                    : `إرسال الطلب والفاتورة للمراجعة (${checkoutDiscount.finalSar} ريال)`}
+                    ? activePayMethod === 'tap'
+                      ? 'جارٍ تجهيز رابط الدفع عبر Tap Payments...'
+                      : 'جارٍ إرسال الطلب وحفظه في قاعدة البيانات...'
+                    : activePayMethod === 'tap'
+                      ? `المتابعة للدفع الآمن عبر Tap Payments (${checkoutDiscount.finalSar} ريال)`
+                      : `إرسال الطلب والفاتورة للمراجعة (${checkoutDiscount.finalSar} ريال)`}
                 </CommandButton>
               </form>
             )}
 
-            {/* Player Payment Orders Log */}
-            <CommandGroup
-              title={`سجل طلبات الدفع الخاصة بك (${state.paymentOrders.length})`}
+            {/* Payment Orders Ledger */}
+            <CommandSectionBar
               icon={FileText}
+              title="سجل طلبات الدفع"
+              meta={`${state.paymentOrders.length} طلب`}
               rightSlot={
                 onNavigateSupport && (
                   <CommandButton
@@ -792,55 +1051,59 @@ export const StoreView: React.FC<StoreViewProps> = ({
                     iconPosition="end"
                     onClick={onNavigateSupport}
                   >
-                    استفسار عن دفعة؟ الدعم الفني
+                    الدعم الفني
                   </CommandButton>
                 )
               }
-            >
-              <div className="eci-surface rounded-lg border border-slate-800/90 overflow-hidden text-xs">
-                {state.paymentOrders.length === 0 ? (
-                  <div className="p-6 text-center text-slate-400">
-                    لم تُرسل أي طلبات دفع بعد.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-800/80">
-                    {state.paymentOrders.map((ord) => (
-                      <div
-                        key={ord.id}
-                        className="p-3.5 sm:px-4 flex flex-wrap items-center justify-between gap-3"
-                      >
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-num font-bold text-slate-300">{ord.id}</span>
-                            <span className="font-bold text-slate-100">{ord.productTitle}</span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 font-num">
-                            {PAYMENT_METHODS_META[ord.paymentMethod].name} · {ord.amountSar} ريال ·{' '}
-                            {formatKsaDateTime(ord.createdAt)}
-                            {ord.note ? ` · ${ord.note}` : ''}
-                          </div>
-                        </div>
-                        <CommandStatusTag tone={orderStatusTone(ord.status)}>
-                          {orderStatusLabel(ord.status)}
-                        </CommandStatusTag>
-                      </div>
-                    ))}
-                  </div>
-                )}
+            />
+            {state.paymentOrders.length === 0 ? (
+              <div className="px-3.5 sm:px-6 py-5 text-slate-400 text-[11px] border-b border-slate-800/80">
+                لم تُرسل أي طلبات دفع حتى الآن.
               </div>
-            </CommandGroup>
+            ) : (
+              <div className="divide-y divide-slate-800/75 border-b border-slate-800/80">
+                {state.paymentOrders.map((ord, i) => (
+                  <div
+                    key={ord.id}
+                    className="px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#091529]"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="font-num text-[11px] text-slate-500 font-bold pt-0.5 w-5 shrink-0">
+                        {String(i + 1).padStart(2, '0')}
+                      </span>
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-num font-bold text-slate-300">{ord.id}</span>
+                          <span className="font-bold text-slate-100">{ord.productTitle}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-num">
+                          {getPaymentMethodMeta(ord.paymentMethod).name} · {ord.amountSar} ريال ·{' '}
+                          {formatKsaDateTime(ord.createdAt)}
+                          {ord.note ? ` · ${ord.note}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <CommandStatusTag tone={orderStatusTone(ord.status)}>
+                      {orderStatusLabel(ord.status)}
+                    </CommandStatusTag>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
-        {/* TAB 2: 7 Speed-up Card Tiers */}
+        {/* TAB 2: 7 Speed-up Card Tiers (Supply Ledger Rows) */}
         {tab === 'speedups' && (
-          <CommandGroup
-            title="بطاقات التسريع السبع (مرتبطة بالحساب)"
-            subtitle="جميع بطاقات التسريع السبعة غير قابلة للتداول في السوق وتُستخدم لتقليص أوقات البناء أو الأبحاث أو التدريب."
-            icon={Zap}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              {(Object.keys(SPEEDUP_CARDS_META) as SpeedUpTierId[]).map((tier) => {
+          <div className="flex-1 flex flex-col text-xs">
+            <CommandSectionBar
+              icon={Zap}
+              title="بطاقات التسريع السبع (مرتبطة بالحساب)"
+              subtitle="غير قابلة للتداول في السوق وتُستخدم لتقليص أوقات البناء والأبحاث والتدريب."
+              meta="7 فئات"
+            />
+            <div className="divide-y divide-slate-800/80 border-b border-slate-800/90">
+              {(Object.keys(SPEEDUP_CARDS_META) as SpeedUpTierId[]).map((tier, idx) => {
                 const meta = SPEEDUP_CARDS_META[tier];
                 const unitGems = state.adminConfig.speedUpGemCosts[tier] ?? meta.gemCost;
                 const qty = speedUpQtys[tier] ?? 1;
@@ -850,28 +1113,31 @@ export const StoreView: React.FC<StoreViewProps> = ({
                 return (
                   <div
                     key={tier}
-                    className="eci-surface p-4 rounded-lg border border-slate-800/90 flex flex-col justify-between gap-3"
+                    className="px-3.5 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-[#091529] transition-colors"
                   >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
-                          <Zap className="w-4 h-4" />
-                          <span>{meta.name}</span>
-                        </span>
-                        <CommandStatusTag tone="neutral">
-                          <span className="font-num">تملك: ×{state.speedUpCards[tier] ?? 0}</span>
-                        </CommandStatusTag>
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span className="font-num text-[11px] font-bold text-slate-500 w-5 shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <div className="w-8 h-8 rounded-[3px] bg-[#0B172C] border border-amber-500/40 flex items-center justify-center shrink-0">
+                        <Zap className="w-4 h-4 text-amber-300" />
                       </div>
-                      <CommandMetricRow
-                        label="سعر البطاقة"
-                        value={`${formatNumber(unitGems)} جوهرة`}
-                        valueTone="gold"
-                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-bold text-slate-100 text-xs sm:text-sm truncate">
+                          {meta.name}
+                        </div>
+                        <div className="font-num text-[11px] text-slate-400">
+                          السعر للبطاقة: {formatNumber(unitGems)} جوهرة · الرصيد لديك:{' '}
+                          <span className="text-slate-200 font-bold">
+                            ×{state.speedUpCards[tier] ?? 0}
+                          </span>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
-                      <div className="flex items-center gap-2">
-                        <label className="text-slate-400 shrink-0">الكمية:</label>
+                    <div className="flex items-center gap-2.5 shrink-0 ms-auto">
+                      <div className="flex items-center gap-1.5">
+                        <label className="text-[11px] text-slate-400">الكمية</label>
                         <input
                           type="number"
                           min={1}
@@ -883,15 +1149,14 @@ export const StoreView: React.FC<StoreViewProps> = ({
                               [tier]: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
                             }))
                           }
-                          className="w-full min-h-[38px] px-2.5 py-1 rounded-md bg-[#050B16] border border-slate-700/85 font-num text-slate-100 text-center"
+                          className="w-16 min-h-[34px] px-2 py-1 rounded-[3px] bg-[#050B16] border border-slate-700/85 font-num text-slate-100 text-center"
                         />
                       </div>
 
                       <CommandButton
                         variant={affordable ? 'primary' : 'disabled'}
                         disabled={!affordable}
-                        size="sm"
-                        fullWidth
+                        size="xs"
                         icon={Zap}
                         onClick={() =>
                           setPendingConfirm({
@@ -912,44 +1177,45 @@ export const StoreView: React.FC<StoreViewProps> = ({
                 );
               })}
             </div>
-          </CommandGroup>
+          </div>
         )}
 
         {/* TAB 3: Combat Buffs (+10%) & Protection Shields */}
         {tab === 'buffs' && (
-          <div className="space-y-6 text-xs">
-            {/* Combat Buffs */}
-            <CommandGroup
+          <div className="flex-1 flex flex-col text-xs">
+            <CommandSectionBar
+              icon={Swords}
               title="التعزيزات القتالية الفورية (+10%)"
               subtitle="تكرار الشراء يمدد المدة المتراكمة بدون حد أقصى دون زيادة النسبة عن 10%."
-              icon={Swords}
-            >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div className="eci-surface p-4 rounded-lg border border-rose-500/35 border-r-[3px] border-r-rose-500 space-y-3">
+            />
+            <div className="grid grid-cols-1 md:grid-cols-2 border-b border-slate-800/90 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-slate-800/85">
+              {/* Attack Boost */}
+              <div className="px-3.5 sm:px-6 py-4 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-rose-300 flex items-center gap-2">
-                      <Swords className="w-4 h-4" />
+                      <Swords className="w-4 h-4 shrink-0" />
                       <span>تعزيز الهجوم +10% (24 ساعة)</span>
                     </span>
-                    <CommandStatusTag tone="gold">
-                      <span className="font-num">{state.adminConfig.attackBoostGems} جوهرة</span>
-                    </CommandStatusTag>
+                    <span className="font-num font-bold text-amber-300">
+                      {state.adminConfig.attackBoostGems} جوهرة
+                    </span>
                   </div>
-                  <p className="text-slate-300 leading-relaxed">
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
                     يرفع قوة الهجوم لجميع وحدات المدينة +10% لمدة 24 ساعة لكل تفعيل.
                   </p>
-                  {atkActive && state.combatBuffs.attackBoostEndsAt && (
-                    <CommandMetricRow
-                      label="الحالة النشطة"
-                      value={`متبقي ${formatDuration((state.combatBuffs.attackBoostEndsAt - now) / 1000)}`}
-                      valueTone="economy"
-                    />
-                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/75">
+                  <span className="font-num text-[11px] text-emerald-300">
+                    {atkActive && state.combatBuffs.attackBoostEndsAt
+                      ? `نشط · متبقي ${formatDuration((state.combatBuffs.attackBoostEndsAt - now) / 1000)}`
+                      : 'غير مفعل'}
+                  </span>
                   <CommandButton
                     variant={totalGems >= state.adminConfig.attackBoostGems ? 'military' : 'disabled'}
                     disabled={totalGems < state.adminConfig.attackBoostGems}
-                    size="md"
-                    fullWidth
+                    size="xs"
                     icon={Swords}
                     onClick={() =>
                       setPendingConfirm({
@@ -962,37 +1228,38 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       })
                     }
                   >
-                    {atkActive
-                      ? `تمديد +24 ساعة (${state.adminConfig.attackBoostGems} جوهرة)`
-                      : `تفعيل الآن (${state.adminConfig.attackBoostGems} جوهرة)`}
+                    {atkActive ? 'تمديد +24 ساعة' : 'تفعيل الآن'}
                   </CommandButton>
                 </div>
+              </div>
 
-                <div className="eci-surface p-4 rounded-lg border border-sky-500/35 border-r-[3px] border-r-sky-400 space-y-3">
+              {/* Defense Boost */}
+              <div className="px-3.5 sm:px-6 py-4 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-sky-300 flex items-center gap-2">
-                      <Shield className="w-4 h-4" />
+                      <Shield className="w-4 h-4 shrink-0" />
                       <span>تعزيز الدفاع +10% (24 ساعة)</span>
                     </span>
-                    <CommandStatusTag tone="gold">
-                      <span className="font-num">{state.adminConfig.defenseBoostGems} جوهرة</span>
-                    </CommandStatusTag>
+                    <span className="font-num font-bold text-amber-300">
+                      {state.adminConfig.defenseBoostGems} جوهرة
+                    </span>
                   </div>
-                  <p className="text-slate-300 leading-relaxed">
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
                     يرفع قوة الدفاع للأسوار والحامية +10% لمدة 24 ساعة لكل تفعيل.
                   </p>
-                  {defActive && state.combatBuffs.defenseBoostEndsAt && (
-                    <CommandMetricRow
-                      label="الحالة النشطة"
-                      value={`متبقي ${formatDuration((state.combatBuffs.defenseBoostEndsAt - now) / 1000)}`}
-                      valueTone="economy"
-                    />
-                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/75">
+                  <span className="font-num text-[11px] text-emerald-300">
+                    {defActive && state.combatBuffs.defenseBoostEndsAt
+                      ? `نشط · متبقي ${formatDuration((state.combatBuffs.defenseBoostEndsAt - now) / 1000)}`
+                      : 'غير مفعل'}
+                  </span>
                   <CommandButton
                     variant={totalGems >= state.adminConfig.defenseBoostGems ? 'primary' : 'disabled'}
                     disabled={totalGems < state.adminConfig.defenseBoostGems}
-                    size="md"
-                    fullWidth
+                    size="xs"
                     icon={Shield}
                     onClick={() =>
                       setPendingConfirm({
@@ -1005,51 +1272,48 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       })
                     }
                   >
-                    {defActive
-                      ? `تمديد +24 ساعة (${state.adminConfig.defenseBoostGems} جوهرة)`
-                      : `تفعيل الآن (${state.adminConfig.defenseBoostGems} جوهرة)`}
+                    {defActive ? 'تمديد +24 ساعة' : 'تفعيل الآن'}
                   </CommandButton>
                 </div>
               </div>
-            </CommandGroup>
+            </div>
 
-            {/* Protection Shields */}
-            <CommandGroup
-              title="دروع الحماية (تمديد متراكم)"
-              subtitle="إرسال الاستطلاع يُبقي الدرع مفعلًا، بينما شن هجوم على مدينة لاعب آخر يُلغي درع الحماية فورًا بدون استرجاع."
+            {/* Protection Shields Ledger */}
+            <CommandSectionBar
               icon={Shield}
-              rightSlot={
-                shieldActive && activeShieldEnd ? (
-                  <CommandStatusTag tone="royal" icon={Shield}>
-                    <span className="font-num">
-                      الدرع نشط · {formatDuration((activeShieldEnd - now) / 1000)}
-                    </span>
-                  </CommandStatusTag>
-                ) : (
-                  <CommandStatusTag tone="gold">لا يوجد درع حماية نشط</CommandStatusTag>
-                )
+              title="دروع الحماية (تمديد متراكم)"
+              subtitle="الاستطلاع يُبقي الدرع، بينما الهجوم على مدينة لاعب يلغيه فورًا."
+              meta={
+                shieldActive && activeShieldEnd
+                  ? `الدرع نشط · ${formatDuration((activeShieldEnd - now) / 1000)}`
+                  : 'بدون درع نشط'
               }
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {SHIELD_PACKAGES.map((pkg) => {
-                  const costGems = state.adminConfig.shieldPricesGems[pkg.id] ?? pkg.defaultGems;
-                  const affordable = totalGems >= costGems;
-                  return (
-                    <div
-                      key={pkg.id}
-                      className="eci-surface p-4 rounded-lg border border-slate-800/90 flex flex-col justify-between gap-3"
-                    >
-                      <div className="space-y-1">
-                        <div className="text-sm font-bold text-slate-100">{pkg.name}</div>
-                        <div className="text-xl font-num font-bold text-amber-300">
-                          {formatNumber(costGems)} جوهرة
-                        </div>
-                      </div>
+            />
+            <div className="divide-y divide-slate-800/80 border-b border-slate-800/90">
+              {SHIELD_PACKAGES.map((pkg, idx) => {
+                const costGems = state.adminConfig.shieldPricesGems[pkg.id] ?? pkg.defaultGems;
+                const affordable = totalGems >= costGems;
+                return (
+                  <div
+                    key={pkg.id}
+                    className="px-3.5 sm:px-6 py-3 flex items-center justify-between gap-3 hover:bg-[#091529] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="font-num text-[11px] font-bold text-slate-500 w-5 shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <Shield className="w-4 h-4 text-sky-300 shrink-0" />
+                      <span className="font-bold text-slate-100 truncate">{pkg.name}</span>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-num font-bold text-amber-300">
+                        {formatNumber(costGems)} جوهرة
+                      </span>
                       <CommandButton
                         variant={affordable ? 'primary' : 'disabled'}
                         disabled={!affordable}
-                        size="sm"
-                        fullWidth
+                        size="xs"
                         icon={Shield}
                         onClick={() =>
                           setPendingConfirm({
@@ -1062,89 +1326,228 @@ export const StoreView: React.FC<StoreViewProps> = ({
                           })
                         }
                       >
-                        تفعيل / تمديد الدرع
+                        تفعيل / تمديد
                       </CommandButton>
                     </div>
-                  );
-                })}
-              </div>
-            </CommandGroup>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Pre-Purchase Confirmation Modal */}
+      {/* Purchase Confirmation Modal */}
       {pendingConfirm && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3"
+          className="fixed inset-0 z-50 bg-[#02060E]/82 flex items-center justify-center p-3"
           role="dialog"
           aria-modal="true"
           aria-label="تأكيد الشراء"
+          onClick={() => setPendingConfirm(null)}
         >
-          <div className="w-full max-w-md eci-surface-elevated rounded-lg border border-amber-400/60 overflow-hidden text-xs">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-[#081224]">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#060D1A] rounded-[4px] border border-[#D4A338]/60 overflow-hidden text-xs"
+          >
+            <div className="eci-console-bar px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-sm text-amber-300">
-                <ShoppingBag className="w-4 h-4" />
-                <span>تأكيد المتابعة للشراء</span>
+                <Landmark className="w-4 h-4 shrink-0" />
+                <span>
+                  {pendingConfirm.kind === 'checkout' && pendingConfirm.gemPackMeta
+                    ? 'تأكيد تجهيز باقة الجواهر'
+                    : 'تأكيد المتابعة للشراء'}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => setPendingConfirm(null)}
-                className="w-8 h-8 rounded hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-slate-100"
+                className="w-8 h-8 rounded-[3px] border border-slate-800 bg-[#0B162B] hover:bg-[#132340] flex items-center justify-center text-slate-400 hover:text-slate-100 cursor-pointer"
                 aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 space-y-3.5">
-              <div className="space-y-1">
-                <div className="text-sm font-bold text-slate-100">{pendingConfirm.title}</div>
-                <p className="text-slate-300 leading-relaxed">{pendingConfirm.details}</p>
-              </div>
+            {pendingConfirm.kind === 'checkout' && pendingConfirm.gemPackMeta ? (
+              <div className="divide-y divide-slate-800/80">
+                <div className="px-4 py-3 flex items-center justify-between gap-2 bg-[#081224]">
+                  <div>
+                    <div className="text-sm font-bold text-slate-100">
+                      {pendingConfirm.gemPackMeta.pack.name}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {pendingConfirm.gemPackMeta.rankLabel}
+                    </div>
+                  </div>
+                  <Gem className="w-5 h-5 text-[#D4A338] shrink-0" />
+                </div>
 
-              <CommandDivider />
+                <div className="px-4 py-2.5 flex items-center justify-between">
+                  <span className="text-slate-400">الجواهر الأساسية</span>
+                  <span className="font-num font-bold text-slate-100">
+                    {formatNumber(pendingConfirm.gemPackMeta.pack.baseGems)} جوهرة
+                  </span>
+                </div>
 
-              <div className="space-y-1">
-                <CommandMetricRow
-                  label="التكلفة"
-                  value={pendingConfirm.priceLabel}
-                  valueTone="gold"
-                />
-                {pendingConfirm.kind === 'checkout' ? (
-                  <CommandMetricRow
-                    label="آلية التنفيذ"
-                    value="نموذج طلب دفع ومراجعة يدوية"
-                    valueTone="royal"
-                  />
-                ) : (
-                  <CommandMetricRow
-                    label="رصيدك الحالي"
-                    value={`${formatNumber(totalGems)} جوهرة`}
-                    valueTone={totalGems >= pendingConfirm.costGems ? 'economy' : 'danger'}
-                  />
-                )}
-              </div>
+                <div className="px-4 py-2.5 flex items-center justify-between">
+                  <span className="text-slate-400">الجواهر الإضافية المجانية</span>
+                  <span className="font-num font-bold text-emerald-300">
+                    {pendingConfirm.gemPackMeta.pack.bonusGems > 0
+                      ? `+${formatNumber(pendingConfirm.gemPackMeta.pack.bonusGems)} جوهرة`
+                      : '0 جوهرة'}
+                  </span>
+                </div>
 
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <CommandButton
-                  variant={pendingConfirm.kind === 'checkout' ? 'primary' : 'economy'}
-                  size="md"
-                  icon={Check}
-                  onClick={handleProceedConfirm}
-                >
-                  تأكيد المتابعة
-                </CommandButton>
-                <CommandButton
-                  variant="secondary"
-                  size="md"
-                  icon={X}
-                  onClick={() => setPendingConfirm(null)}
-                >
-                  إلغاء
-                </CommandButton>
+                <div className="px-4 py-2.5 flex items-center justify-between bg-[#091428]">
+                  <span className="font-bold text-slate-200">الإجمالي النهائي</span>
+                  <span className="font-num text-base font-bold text-[#D4A338]">
+                    {formatNumber(
+                      pendingConfirm.gemPackMeta.pack.baseGems +
+                        pendingConfirm.gemPackMeta.pack.bonusGems
+                    )}{' '}
+                    جوهرة
+                  </span>
+                </div>
+
+                {/* Payment Method Pre-Selection */}
+                <div className="px-4 py-3 space-y-2">
+                  <div className="text-[11px] text-slate-400">وسيلة الدفع</div>
+                  {enabledPaymentMethods.length === 0 ? (
+                    <div className="text-[11px] text-rose-400">
+                      لا توجد وسائل دفع مفعلة حاليًا.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(Object.keys(PAYMENT_METHODS_META) as ActivePaymentMethodId[]).map((mId) => {
+                        const pm = PAYMENT_METHODS_META[mId];
+                        const pmPricing = getPaymentMethodDiscountedSar(
+                          pendingConfirm.gemPackMeta!.pack.priceSar,
+                          mId,
+                          state.adminConfig
+                        );
+                        const selected = activePayMethod === mId && pmPricing.enabled;
+                        return (
+                          <button
+                            key={mId}
+                            type="button"
+                            disabled={!pmPricing.enabled}
+                            onClick={() => setPayMethod(mId)}
+                            className={`px-2.5 py-2 rounded-[3px] border text-right text-[11px] transition-colors cursor-pointer ${
+                              !pmPricing.enabled
+                                ? 'bg-[#070D19] border-slate-800 text-slate-600 cursor-not-allowed'
+                                : selected
+                                  ? 'bg-[#0E203F] border-[#D4A338] text-amber-200 font-bold'
+                                  : 'bg-[#071020] border-slate-800 text-slate-300 hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="truncate">{pm.name}</div>
+                            {pmPricing.enabled && pmPricing.discountPct > 0 && (
+                              <div className="font-num text-[10px] text-emerald-300">
+                                خصم {pmPricing.discountPct}%
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="px-4 py-2.5 flex items-center justify-between">
+                  <span className="text-slate-400">السعر بالريال السعودي</span>
+                  <div className="font-num text-end">
+                    {confirmPackPricing && confirmPackPricing.discountPct > 0 ? (
+                      <div className="flex items-center gap-2">
+                        <span className="line-through text-slate-500">
+                          {formatNumber(pendingConfirm.gemPackMeta.pack.priceSar)} ريال
+                        </span>
+                        <span className="font-bold text-emerald-300 text-sm">
+                          {formatNumber(confirmPackPricing.finalSar)} ريال
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="font-bold text-slate-100 text-sm">
+                        {formatNumber(pendingConfirm.gemPackMeta.pack.priceSar)} ريال
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="px-4 py-3 grid grid-cols-2 gap-2.5 bg-[#081224]">
+                  <CommandButton
+                    variant="economy"
+                    size="md"
+                    icon={Check}
+                    onClick={handleProceedConfirm}
+                  >
+                    تأكيد المتابعة للدفع
+                  </CommandButton>
+                  <CommandButton
+                    variant="secondary"
+                    size="md"
+                    icon={X}
+                    onClick={() => setPendingConfirm(null)}
+                  >
+                    إلغاء
+                  </CommandButton>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="p-4 space-y-3.5">
+                <div className="space-y-1">
+                  <div className="text-sm font-bold text-slate-100">{pendingConfirm.title}</div>
+                  <p className="text-slate-300 leading-relaxed">{pendingConfirm.details}</p>
+                </div>
+
+                <div className="border-y border-slate-800/80 divide-y divide-slate-800/75">
+                  <div className="py-2 flex items-center justify-between">
+                    <span className="text-slate-400">التكلفة</span>
+                    <span className="font-num font-bold text-amber-300">
+                      {pendingConfirm.priceLabel}
+                    </span>
+                  </div>
+                  {pendingConfirm.kind === 'checkout' ? (
+                    <div className="py-2 flex items-center justify-between">
+                      <span className="text-slate-400">آلية التنفيذ</span>
+                      <span className="font-bold text-sky-300">الدفع عبر Tap Payments أو Binance</span>
+                    </div>
+                  ) : (
+                    <div className="py-2 flex items-center justify-between">
+                      <span className="text-slate-400">رصيدك الحالي</span>
+                      <span
+                        className={`font-num font-bold ${
+                          totalGems >= pendingConfirm.costGems
+                            ? 'text-emerald-300'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {formatNumber(totalGems)} جوهرة
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <CommandButton
+                    variant={pendingConfirm.kind === 'checkout' ? 'primary' : 'economy'}
+                    size="md"
+                    icon={Check}
+                    onClick={handleProceedConfirm}
+                  >
+                    تأكيد المتابعة
+                  </CommandButton>
+                  <CommandButton
+                    variant="secondary"
+                    size="md"
+                    icon={X}
+                    onClick={() => setPendingConfirm(null)}
+                  >
+                    إلغاء
+                  </CommandButton>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

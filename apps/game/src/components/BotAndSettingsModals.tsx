@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
   Anchor,
+  ArrowLeft,
   Bot,
   Check,
   CheckCircle2,
+  Clock,
   Compass,
   FileText,
   FlaskConical,
   Hammer,
-  HelpCircle,
+  Layers,
   LogOut,
   MessageSquare,
+  Pickaxe,
   Play,
   RotateCcw,
   Send,
@@ -18,8 +21,11 @@ import {
   ShieldCheck,
   Sparkles,
   Swords,
+  Trees,
   Volume2,
   VolumeX,
+  Warehouse,
+  Wheat,
   Wrench,
   X,
   Zap,
@@ -30,17 +36,27 @@ import {
   CommandDivider,
   CommandGroup,
   CommandMetricRow,
+  CommandOpRow,
+  CommandSectionBar,
   CommandStatusTag,
+  CommandTabRail,
+  CommandTagTone,
+  CommandTelemetryStrip,
 } from './PanelPrimitives';
 import {
+  BUILDINGS_META,
+  RESEARCH_TREE,
   SMART_BOT_PLANS,
   SPEEDUP_CARDS_META,
   formatDuration,
+  formatDurationArabic,
+  formatNumber,
   resolveApiBaseUrl,
   resolveGameGraphicUrl,
   BotConfig,
   GameState,
   NavSection,
+  ResourceBundle,
   SmartBotPlanId,
   SpeedUpTierId,
 } from '@enginora/shared';
@@ -62,6 +78,57 @@ interface ChatMessage {
   sender: 'player' | 'advisor';
   text?: string;
   qa?: AdvisorQaResponse;
+}
+
+const InlineStepCost: React.FC<{
+  cost: ResourceBundle;
+  currentResources: ResourceBundle;
+}> = ({ cost, currentResources }) => {
+  const hasWheat = currentResources.wheat >= cost.wheat;
+  const hasWood = currentResources.wood >= cost.wood;
+  const hasIron = currentResources.iron >= cost.iron;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-num pt-0.5">
+      <span
+        className={`inline-flex items-center gap-1 ${
+          hasWheat ? 'text-amber-300' : 'text-rose-400'
+        }`}
+      >
+        <Wheat className="w-3 h-3 shrink-0" />
+        <span>{formatNumber(cost.wheat)}</span>
+      </span>
+      <span
+        className={`inline-flex items-center gap-1 ${
+          hasWood ? 'text-emerald-300' : 'text-rose-400'
+        }`}
+      >
+        <Trees className="w-3 h-3 shrink-0" />
+        <span>{formatNumber(cost.wood)}</span>
+      </span>
+      <span
+        className={`inline-flex items-center gap-1 ${
+          hasIron ? 'text-sky-300' : 'text-rose-400'
+        }`}
+      >
+        <Pickaxe className="w-3 h-3 shrink-0" />
+        <span>{formatNumber(cost.iron)}</span>
+      </span>
+    </div>
+  );
+};
+
+function computeResourceReadinessPct(
+  cost: ResourceBundle | undefined,
+  res: ResourceBundle
+): number | undefined {
+  if (!cost) return undefined;
+  const ratios: number[] = [];
+  if (cost.wheat > 0) ratios.push(Math.min(1, res.wheat / cost.wheat));
+  if (cost.wood > 0) ratios.push(Math.min(1, res.wood / cost.wood));
+  if (cost.iron > 0) ratios.push(Math.min(1, res.iron / cost.iron));
+  if (ratios.length === 0) return 100;
+  return Math.round((ratios.reduce((a, b) => a + b, 0) / ratios.length) * 100);
 }
 
 export const BotModal: React.FC<{
@@ -105,28 +172,57 @@ export const BotModal: React.FC<{
     },
   ]);
 
+  const apiBase = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
   const hasPaidHakim = Boolean(
     state.hakimSubscription?.active &&
       typeof state.hakimSubscription?.expiresAt === 'number' &&
       state.hakimSubscription.expiresAt > now
   );
   const isSmart = hasPaidHakim && state.smartBotActive;
-  const portraitSrc = resolveGameGraphicUrl(
-    isSmart ? 'smart_advisor_portrait' : 'free_advisor_portrait',
-    isSmart ? SMART_ADVISOR_PORTRAIT : FREE_ADVISOR_PORTRAIT,
+
+  const freePortraitUrl = resolveGameGraphicUrl(
+    'free_advisor_portrait',
+    FREE_ADVISOR_PORTRAIT,
     state.adminConfig,
-    resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
+    apiBase
   );
+  const smartPortraitUrl = resolveGameGraphicUrl(
+    'smart_advisor_portrait',
+    SMART_ADVISOR_PORTRAIT,
+    state.adminConfig,
+    apiBase
+  );
+  const portraitSrc = isSmart ? smartPortraitUrl : freePortraitUrl;
+
   useEffect(() => {
     setPortraitFailed(false);
   }, [portraitSrc]);
+
   const speakerName = isSmart
     ? 'كبير المستشارين الاستراتيجيين: حكيم'
-    : 'المستشار الميداني: طارق (المساعد المجاني)';
+    : 'المستشار الميداني: طارق';
 
   const analysis = buildSmartStrategicPlan(state, now);
   const activePlan =
     SMART_BOT_PLANS[state.botConfig.planId] ?? SMART_BOT_PLANS.balanced_economy;
+
+  const readySteps = analysis.steps.filter((s) => s.status === 'ready');
+  const pendingSteps = analysis.steps.filter((s) => s.status !== 'ready');
+  const activeQueueCount = state.buildQueue.length + state.researchQueue.length;
+  const completedMilestonesCount = analysis.milestones.filter((m) => m.completed).length;
+  const milestoneCompletionPct =
+    analysis.milestones.length > 0
+      ? Math.round((completedMilestonesCount / analysis.milestones.length) * 100)
+      : 0;
+
+  const handleOpenStoreOrNavigate = () => {
+    if (onOpenStore) {
+      onOpenStore();
+    } else {
+      onNavigateAndFocus('store');
+      onClose();
+    }
+  };
 
   const handleAskQuestion = (qText: string) => {
     const trimmed = qText.trim();
@@ -157,27 +253,44 @@ export const BotModal: React.FC<{
     }
   };
 
-  const stepCategoryMeta = (cat: StrategicPlanStep['category']) => {
+  const stepCategoryMeta = (
+    cat: StrategicPlanStep['category']
+  ): { label: string; icon: React.ComponentType<{ className?: string }>; tone: CommandTagTone } => {
     switch (cat) {
       case 'hq':
-        return { label: 'المبنى الرئيسي', icon: Compass, tone: 'gold' as const };
+        return { label: 'المقر الرئيسي', icon: Compass, tone: 'gold' };
       case 'research':
-        return { label: 'أبحاث', icon: FlaskConical, tone: 'royal' as const };
+        return { label: 'أبحاث', icon: FlaskConical, tone: 'royal' };
       case 'maritime':
-        return { label: 'بحري', icon: Anchor, tone: 'royal' as const };
+        return { label: 'عمليات بحرية', icon: Anchor, tone: 'royal' };
       case 'military':
       case 'raid':
-        return { label: 'عسكري', icon: Swords, tone: 'danger' as const };
+        return { label: 'عمليات عسكرية', icon: Swords, tone: 'danger' };
       default:
-        return { label: 'بناء', icon: Hammer, tone: 'economy' as const };
+        return { label: 'تشييد وبناء', icon: Hammer, tone: 'economy' };
     }
   };
 
+  const activeCategoryObj =
+    ADVISOR_QUICK_CATEGORIES.find((c) => c.id === selectedQaCategory) ??
+    ADVISOR_QUICK_CATEGORIES[0];
+
+  const navalVesselsTotal = state.maritime.cargoShips + state.maritime.surveyVessels;
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-4xl rounded-lg eci-surface-elevated border border-slate-700/80 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
-        {/* Character-Driven Header */}
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-slate-800 bg-[#081224] shrink-0">
+    <div
+      className="fixed inset-0 z-50 bg-[#02060E]/82 flex items-stretch sm:items-center justify-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="غرفة عمليات المستشار الاستراتيجي"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full h-[100dvh] sm:h-auto sm:max-h-[90dvh] sm:max-w-5xl eci-console-frame border-0 sm:border sm:rounded-[4px] flex flex-col overflow-hidden"
+      >
+        {/* Top Command Header Bar */}
+        <header className="eci-console-bar px-3.5 sm:px-5 py-2.5 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             {!portraitFailed ? (
               <img
@@ -185,422 +298,632 @@ export const BotModal: React.FC<{
                 alt={speakerName}
                 referrerPolicy="no-referrer"
                 onError={() => setPortraitFailed(true)}
-                className={`w-11 h-11 sm:w-12 sm:h-12 rounded-md object-cover shrink-0 border-2 ${
-                  isSmart ? 'border-amber-400' : 'border-sky-400'
+                className={`w-10 h-10 sm:w-11 sm:h-11 rounded-[3px] object-cover shrink-0 border ${
+                  isSmart ? 'border-[#D4A338]/75' : 'border-blue-500/70'
                 }`}
               />
             ) : (
-              <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-md bg-blue-950 border border-amber-400/50 flex items-center justify-center shrink-0">
-                <Bot className="w-6 h-6 text-amber-300" />
+              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-[3px] bg-[#0B172C] border border-[#D4A338]/55 flex items-center justify-center shrink-0">
+                <Bot className="w-5 h-5 text-[#D4A338]" />
               </div>
             )}
+
             <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <h3 className="text-sm sm:text-base font-bold text-slate-100 truncate">
                   {speakerName}
                 </h3>
-                <CommandStatusTag tone={isSmart ? 'gold' : 'royal'}>
-                  {isSmart ? 'الوضع الذكي: 4 بناء · 2 بحث' : 'الوضع المجاني: 2 بناء · 1 بحث'}
-                </CommandStatusTag>
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-400 truncate">
-                {analysis.currentPhaseLabel} · الخطة: {activePlan.name}
-              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
+                <span className={`font-bold ${isSmart ? 'text-amber-300' : 'text-sky-300'}`}>
+                  {isSmart ? 'الوضع الذكي (4 بناء · 2 بحث)' : 'الوضع المجاني (2 بناء · 1 بحث)'}
+                </span>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="truncate">{analysis.currentPhaseLabel}</span>
+                <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                <span className="hidden sm:inline text-slate-300 truncate">
+                  الخطة: {activePlan.name}
+                </span>
+              </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-100 shrink-0"
-            aria-label="إغلاق"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Hairline Navigation Tabs */}
-        <div className="flex items-center gap-1.5 px-3 sm:px-5 py-2 bg-[#060E1D] border-b border-slate-800 overflow-x-auto no-scrollbar shrink-0">
-          {[
-            { id: 'qa', label: 'اسأل المستشار (أساسيات اللعبة)', icon: HelpCircle },
-            { id: 'strategy', label: 'الخطط الاستراتيجية والتنفيذ', icon: Compass },
-            { id: 'delegation', label: 'تفويض المهام وحقول الموارد', icon: Wrench },
-            { id: 'tiers', label: 'المساعد المجاني مقابل الذكي', icon: Sparkles },
-          ].map((t) => (
-            <CommandButton
-              key={t.id}
-              size="sm"
-              variant={tab === t.id ? 'primary' : 'secondary'}
-              selected={tab === t.id}
-              icon={t.icon}
-              onClick={() => setTab(t.id as AdvisorModalTab)}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-w-[44px] min-h-[44px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center rounded-[3px] border border-slate-800 bg-[#0B162B] hover:bg-[#132340] text-slate-400 hover:text-slate-100 transition-colors cursor-pointer"
+              aria-label="إغلاق"
             >
-              {t.label}
-            </CommandButton>
-          ))}
-        </div>
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </header>
 
-        {/* Tab Bodies */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-5 text-xs flex-1">
-          {/* TAB 1: Free Assistant Interactive Knowledge Q&A */}
-          {tab === 'qa' && (
-            <div className="space-y-4">
-              {/* Quick Question Categories */}
-              <div className="eci-surface-inset p-3.5 rounded-md border border-slate-800/85 space-y-2.5">
-                <span className="font-bold text-sky-300 flex items-center gap-1.5">
-                  <MessageSquare className="w-4 h-4" />
-                  <span>موسوعة القواعد والأساسيات — اختر سؤالاً أو اكتب استفسارك:</span>
-                </span>
+        {/* Connected Operational Tab Rail */}
+        <CommandTabRail<AdvisorModalTab>
+          accent={isSmart ? 'gold' : 'royal'}
+          activeId={tab}
+          onChange={setTab}
+          className="shrink-0"
+          items={[
+            {
+              id: 'strategy',
+              label: 'العمليات والخطط',
+              icon: Compass,
+              badge: readySteps.length > 0 ? readySteps.length : undefined,
+            },
+            {
+              id: 'qa',
+              label: 'الاستشارات والقواعد',
+              icon: MessageSquare,
+            },
+            {
+              id: 'delegation',
+              label: 'تفويض القطاعات',
+              icon: Wrench,
+            },
+            {
+              id: 'tiers',
+              label: 'مقارنة الصلاحيات',
+              icon: Sparkles,
+            },
+          ]}
+        />
 
-                <div className="flex flex-wrap gap-1.5">
-                  {ADVISOR_QUICK_CATEGORIES.map((cat) => (
-                    <CommandButton
-                      key={cat.id}
-                      size="xs"
-                      variant={selectedQaCategory === cat.id ? 'primary' : 'secondary'}
-                      selected={selectedQaCategory === cat.id}
-                      onClick={() => setSelectedQaCategory(cat.id)}
-                    >
-                      {cat.label}
-                    </CommandButton>
-                  ))}
+        {/* TAB 1: Strategy & Operations Console */}
+        {tab === 'strategy' && (
+          <div className="flex-1 min-h-0 overflow-y-auto text-xs bg-[#060D1A]">
+            {/* Horizontal Operational Telemetry Strip */}
+            <CommandTelemetryStrip
+              items={[
+                {
+                  id: 'build-slots',
+                  label: 'خانات البناء',
+                  icon: Hammer,
+                  value: `${analysis.buildSlotsUsed}/${analysis.buildSlotsMax}`,
+                  tone: 'gold',
+                  progressPct:
+                    analysis.buildSlotsMax > 0
+                      ? (analysis.buildSlotsUsed / analysis.buildSlotsMax) * 100
+                      : 0,
+                },
+                {
+                  id: 'research-slots',
+                  label: 'خانات الأبحاث',
+                  icon: FlaskConical,
+                  value: `${analysis.researchSlotsUsed}/${analysis.researchSlotsMax}`,
+                  tone: 'royal',
+                  progressPct:
+                    analysis.researchSlotsMax > 0
+                      ? (analysis.researchSlotsUsed / analysis.researchSlotsMax) * 100
+                      : 0,
+                },
+                {
+                  id: 'warehouse-fill',
+                  label: 'امتلاء المخزن',
+                  icon: Warehouse,
+                  value: `${analysis.warehouseFillPct}%`,
+                  unit:
+                    analysis.exposedExcessTotal > 0
+                      ? `(${formatNumber(analysis.exposedExcessTotal)} فائض)`
+                      : undefined,
+                  tone: analysis.warehouseFillPct >= 85 ? 'danger' : 'economy',
+                  progressPct: analysis.warehouseFillPct,
+                },
+                {
+                  id: 'maritime-fleet',
+                  label: 'الأسطول البحري',
+                  icon: Anchor,
+                  value: navalVesselsTotal,
+                  unit: 'سفن',
+                  tone: navalVesselsTotal > 0 ? 'royal' : 'neutral',
+                },
+              ]}
+            />
+
+            {/* Critical-Path Directive Strip (Flush — No Cards-in-Cards) */}
+            <section className="bg-[#091428] border-b border-slate-800/90 px-3.5 sm:px-5 py-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Compass className="w-4 h-4 text-[#D4A338] shrink-0" />
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-100 truncate">
+                    تشخيص المسار الحرج — {activePlan.name}
+                  </h4>
                 </div>
-
-                <CommandDivider />
-
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    ADVISOR_QUICK_CATEGORIES.find((c) => c.id === selectedQaCategory) ??
-                    ADVISOR_QUICK_CATEGORIES[0]
-                  ).questions.map((qText) => (
-                    <button
-                      key={qText}
-                      type="button"
-                      onClick={() => handleAskQuestion(qText)}
-                      className="px-2.5 py-1.5 rounded bg-[#071020] hover:bg-[#10203D] border border-slate-700/80 hover:border-sky-400/70 text-[11px] text-slate-200 text-right transition-colors"
-                    >
-                      {qText}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Conversation Thread */}
-              <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
-                {messages.map((msg) =>
-                  msg.sender === 'player' ? (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[85%] px-3.5 py-2 rounded-md bg-[#1D4ED8] text-white font-semibold">
-                        {msg.text}
-                      </div>
-                    </div>
-                  ) : (
-                    msg.qa && (
-                      <div key={msg.id} className="flex items-start gap-2.5">
-                        <img
-                          src={FREE_ADVISOR_PORTRAIT}
-                          alt="المستشار طارق"
-                          referrerPolicy="no-referrer"
-                          className="w-9 h-9 rounded-md object-cover border border-sky-400/60 shrink-0 mt-0.5"
-                        />
-                        <div className="flex-1 p-3.5 rounded-md eci-surface-inset border border-sky-500/30 space-y-2">
-                          <div className="font-bold text-amber-300 text-sm">
-                            {msg.qa.topicTitle}
-                          </div>
-                          <div className="space-y-1.5 text-slate-200 leading-relaxed">
-                            {msg.qa.answerLines.map((line, i) => (
-                              <p key={i}>{line}</p>
-                            ))}
-                          </div>
-                          {msg.qa.tips.length > 0 && (
-                            <div className="pt-2 border-t border-slate-800 space-y-1">
-                              {msg.qa.tips.map((tip, i) => (
-                                <div key={i} className="text-[11px] text-emerald-300">
-                                  · نصيحة: {tip}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          {msg.qa.action && (
-                            <div className="pt-1">
-                              <CommandButton
-                                variant="economy"
-                                size="xs"
-                                icon={Compass}
-                                onClick={() => handleActionLink(msg.qa?.action)}
-                              >
-                                {msg.qa.action.label}
-                              </CommandButton>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  )
-                )}
-              </div>
-
-              {/* Free Text Question Form */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleAskQuestion(questionInput);
-                }}
-                className="flex items-center gap-2 pt-2 border-t border-slate-800"
-              >
-                <input
-                  type="text"
-                  value={questionInput}
-                  onChange={(e) => setQuestionInput(e.target.value)}
-                  placeholder="اسأل المستشار عن المبنى الرئيسي، المخزن، الميناء، النفط، السوق، أو الجيش..."
-                  className="flex-1 min-h-[42px] px-3.5 py-2 rounded-md bg-[#050B16] border border-slate-700/85 focus:border-amber-400/70 outline-none text-slate-100"
-                />
-                <CommandButton type="submit" variant="primary" size="md" icon={Send}>
-                  اسأل
+                <CommandButton
+                  variant="economy"
+                  size="xs"
+                  icon={Play}
+                  onClick={onRunSmartCycle}
+                >
+                  {isSmart ? 'تنفيذ حزمة الخطة الذكية' : 'تنفيذ الخطوة المثلى الآن'}
                 </CommandButton>
-              </form>
-            </div>
-          )}
-
-          {/* TAB 2: Smart Advisor Multi-Step Strategy & Execution */}
-          {tab === 'strategy' && (
-            <>
-              {/* Unified Real-Time City Diagnostics Strip */}
-              <div className="eci-surface rounded-lg border border-slate-800/90 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800/85">
-                <div className="p-3">
-                  <div className="text-[11px] text-slate-400">خانات البناء</div>
-                  <div className="text-sm font-num font-bold text-amber-300 mt-0.5">
-                    {analysis.buildSlotsUsed} / {analysis.buildSlotsMax}
-                  </div>
-                </div>
-                <div className="p-3">
-                  <div className="text-[11px] text-slate-400">خانات الأبحاث</div>
-                  <div className="text-sm font-num font-bold text-sky-300 mt-0.5">
-                    {analysis.researchSlotsUsed} / {analysis.researchSlotsMax}
-                  </div>
-                </div>
-                <div className="p-3">
-                  <div className="text-[11px] text-slate-400">امتلاء المخزن</div>
-                  <div
-                    className={`text-sm font-num font-bold mt-0.5 ${
-                      analysis.warehouseFillPct >= 85 ? 'text-rose-400' : 'text-emerald-300'
-                    }`}
-                  >
-                    {analysis.warehouseFillPct}%
-                  </div>
-                </div>
-                <div className="p-3">
-                  <div className="text-[11px] text-slate-400">العمليات البحرية</div>
-                  <div className="text-sm font-num font-bold text-cyan-300 mt-0.5">
-                    {state.maritime.cargoShips + state.maritime.surveyVessels} سفن
-                  </div>
-                </div>
               </div>
-
-              {/* Critical-Path Bottleneck Diagnosis */}
-              <div className="eci-surface-inset p-4 rounded-lg border border-sky-500/40 border-r-[3px] border-r-sky-400 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-bold text-sky-200">
-                    <Compass className="w-4 h-4 text-amber-400" />
-                    <span>تشخيص المسار الحرج ({activePlan.name})</span>
-                  </div>
-                  <CommandButton
-                    variant="economy"
-                    size="sm"
-                    icon={Play}
-                    onClick={onRunSmartCycle}
-                  >
-                    {isSmart ? 'تنفيذ حزمة الخطة الذكية' : 'تنفيذ الخطوة المثلى الآن'}
-                  </CommandButton>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {analysis.bottleneckSummary}
+              </p>
+              {state.botConfig.lastActionSummary && (
+                <div className="flex items-center gap-2 pt-1.5 border-t border-slate-800/70 text-[11px] text-emerald-300">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>آخر تنفيذ مسجّل: {state.botConfig.lastActionSummary}</span>
                 </div>
-                <p className="text-slate-200 leading-relaxed">{analysis.bottleneckSummary}</p>
-                {state.botConfig.lastActionSummary && (
-                  <div className="text-[11px] text-emerald-300 pt-1.5 border-t border-slate-800/80">
-                    آخر تنفيذ: {state.botConfig.lastActionSummary}
-                  </div>
-                )}
-              </div>
+              )}
+            </section>
 
-              {/* Prioritized Tactical Action Queue */}
-              <CommandGroup title="جدول التنفيذ المرتب حسب الأولوية الاستراتيجية" icon={Hammer}>
-                <div className="eci-surface rounded-lg border border-slate-800/90 divide-y divide-slate-800/80">
-                  {analysis.steps.map((step, idx) => {
-                    const meta = stepCategoryMeta(step.category);
+            {/* Section A: Running Live Operations (Build & Research Queues) */}
+            {activeQueueCount > 0 && (
+              <section>
+                <CommandSectionBar
+                  icon={Clock}
+                  title="المهام الجارية حاليًا"
+                  meta={`${activeQueueCount} قيد التنفيذ`}
+                />
+                <div className="divide-y divide-slate-800/75 border-b border-slate-800/90">
+                  {state.buildQueue.map((item, idx) => {
+                    const totalMs = Math.max(1000, item.endsAt - item.startedAt);
+                    const elapsedMs = Math.max(0, now - item.startedAt);
+                    const pct = Math.min(100, Math.round((elapsedMs / totalMs) * 100));
+                    const remainSec = Math.max(0, Math.ceil((item.endsAt - now) / 1000));
+                    const bName = BUILDINGS_META[item.buildingType]?.name ?? item.buildingType;
+
                     return (
-                      <div
-                        key={step.id}
-                        className="p-3 flex flex-wrap items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-num text-[11px] font-bold text-slate-400">
-                              #{idx + 1}
-                            </span>
-                            <CommandStatusTag tone={meta.tone} icon={meta.icon}>
-                              {meta.label}
-                            </CommandStatusTag>
-                            <span className="font-bold text-slate-100">{step.title}</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400">{step.reason}</p>
-                          {step.cost && (
-                            <div className="text-[10px] font-num text-slate-400">
-                              التكلفة: {step.cost.wheat} قمح · {step.cost.wood} خشب · {step.cost.iron} حديد
-                            </div>
-                          )}
-                        </div>
+                      <CommandOpRow
+                        key={item.id}
+                        index={idx + 1}
+                        icon={Hammer}
+                        iconTone="gold"
+                        categoryLabel="بناء جاري"
+                        title={`${bName} (${item.fromLevel} ← ${item.toLevel})`}
+                        subtitle={`القطاع ${item.plotId} · نسبة الإنجاز ${pct}%`}
+                        progressPct={pct}
+                        progressTone="gold"
+                        actionSlot={
+                          <span className="font-num text-[11px] font-bold text-amber-300 inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <span>{formatDurationArabic(remainSec)}</span>
+                          </span>
+                        }
+                      />
+                    );
+                  })}
+                  {state.researchQueue.map((item, idx) => {
+                    const totalMs = Math.max(1000, item.endsAt - item.startedAt);
+                    const elapsedMs = Math.max(0, now - item.startedAt);
+                    const pct = Math.min(100, Math.round((elapsedMs / totalMs) * 100));
+                    const remainSec = Math.max(0, Math.ceil((item.endsAt - now) / 1000));
+                    const techName =
+                      RESEARCH_TREE.find((t) => t.id === item.techId)?.name ?? item.techId;
 
-                        <div className="shrink-0">
-                          {step.status === 'ready' ? (
-                            <CommandButton
-                              variant="economy"
-                              size="xs"
-                              icon={Play}
-                              onClick={() => onExecuteStep(step)}
-                            >
-                              تنفيذ
-                            </CommandButton>
-                          ) : (
-                            <CommandStatusTag tone="gold">
-                              {step.status === 'queue_full'
-                                ? 'الخانات مشغولة'
-                                : step.missingText ?? 'قيد الانتظار'}
-                            </CommandStatusTag>
-                          )}
-                        </div>
-                      </div>
+                    return (
+                      <CommandOpRow
+                        key={item.id}
+                        index={state.buildQueue.length + idx + 1}
+                        icon={FlaskConical}
+                        iconTone="royal"
+                        categoryLabel="بحث جاري"
+                        title={`${techName} (المستوى ${item.toLevel})`}
+                        subtitle={`مركز الأبحاث · نسبة الإنجاز ${pct}%`}
+                        progressPct={pct}
+                        progressTone="royal"
+                        actionSlot={
+                          <span className="font-num text-[11px] font-bold text-sky-300 inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            <span>{formatDurationArabic(remainSec)}</span>
+                          </span>
+                        }
+                      />
                     );
                   })}
                 </div>
-              </CommandGroup>
+              </section>
+            )}
 
-              {/* Selectable Long-Term Plans */}
-              <CommandGroup
-                title="خطط التطوير للمدى المتوسط والطويل"
-                icon={Compass}
+            {/* Section B: Ready-to-Execute Strategic Operations */}
+            <section>
+              <CommandSectionBar
+                icon={Play}
+                title="أوامر جاهزة للتنفيذ الفوري"
+                meta={`${readySteps.length} متاح`}
+              />
+              {readySteps.length > 0 ? (
+                <div className="divide-y divide-slate-800/75 border-b border-slate-800/90">
+                  {readySteps.map((step, idx) => {
+                    const meta = stepCategoryMeta(step.category);
+                    return (
+                      <CommandOpRow
+                        key={step.id}
+                        index={idx + 1}
+                        icon={meta.icon}
+                        iconTone={meta.tone}
+                        categoryLabel={meta.label}
+                        title={step.title}
+                        subtitle={step.reason}
+                        metaSlot={
+                          step.cost ? (
+                            <InlineStepCost
+                              cost={step.cost}
+                              currentResources={state.resources}
+                            />
+                          ) : undefined
+                        }
+                        actionSlot={
+                          <CommandButton
+                            variant="economy"
+                            size="xs"
+                            icon={Play}
+                            onClick={() => onExecuteStep(step)}
+                          >
+                            تنفيذ
+                          </CommandButton>
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="px-3.5 sm:px-5 py-3 border-b border-slate-800/90 text-[11px] text-slate-400">
+                  لا توجد أوامر فورية متاحة حاليًا — راجع العمليات المؤجلة أو المهام الجارية أعلاه.
+                </div>
+              )}
+            </section>
+
+            {/* Section C: Blocked / Queued Operations */}
+            {pendingSteps.length > 0 && (
+              <section>
+                <CommandSectionBar
+                  icon={ShieldAlert}
+                  title="أوامر متوقفة أو بانتظار الموارد"
+                  meta={`${pendingSteps.length} قيد الانتظار`}
+                />
+                <div className="divide-y divide-slate-800/75 border-b border-slate-800/90">
+                  {pendingSteps.map((step, idx) => {
+                    const meta = stepCategoryMeta(step.category);
+                    const readiness = computeResourceReadinessPct(
+                      step.cost,
+                      state.resources
+                    );
+                    const statusLabel =
+                      step.status === 'queue_full'
+                        ? 'الخانات مشغولة'
+                        : step.missingText ?? 'بانتظار الموارد';
+
+                    return (
+                      <CommandOpRow
+                        key={step.id}
+                        index={readySteps.length + idx + 1}
+                        icon={meta.icon}
+                        iconTone={meta.tone}
+                        categoryLabel={meta.label}
+                        title={step.title}
+                        subtitle={step.reason}
+                        dimmed
+                        progressPct={readiness}
+                        progressTone={readiness === 100 ? 'gold' : 'danger'}
+                        metaSlot={
+                          step.cost ? (
+                            <InlineStepCost
+                              cost={step.cost}
+                              currentResources={state.resources}
+                            />
+                          ) : undefined
+                        }
+                        actionSlot={
+                          <span
+                            className={`text-[11px] font-bold whitespace-nowrap ${
+                              step.status === 'queue_full'
+                                ? 'text-amber-300'
+                                : 'text-rose-300'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Section D: Strategic Doctrine Selection (Border-Divided Matrix) */}
+            <section>
+              <CommandSectionBar
+                icon={Layers}
+                title="المذهب الاستراتيجي طويل المدى"
                 rightSlot={
-                  <CommandStatusTag
-                    tone={isSmart && state.botConfig.autoDevelopCity ? 'economy' : 'neutral'}
+                  <span
+                    className={`text-[11px] font-bold ${
+                      isSmart && state.botConfig.autoDevelopCity
+                        ? 'text-emerald-300'
+                        : 'text-slate-400'
+                    }`}
                   >
                     {isSmart && state.botConfig.autoDevelopCity
-                      ? 'تُنفذ تلقائيًا فور الاختيار'
-                      : 'اختر خطة وفعّل الذكي للتشغيل التلقائي'}
-                  </CommandStatusTag>
+                      ? 'ينفذ تلقائيًا فور الاختيار'
+                      : 'اختر المذهب وفعّل الذكي للتنفيذ الآلي'}
+                  </span>
                 }
-              >
-                <div className="space-y-3">
-                  {!isSmart && (
-                    <div className="p-3 rounded-md bg-amber-950/25 border border-amber-500/40 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-amber-200 text-[11px]">
-                        {hasPaidHakim
-                          ? 'اشتراكك في المستشار الذكي «حكيم» نشط — يمكنك استئناف التشغيل التلقائي ليتولى البناء والبحث والأسطول فورًا.'
-                          : 'ميزة التشغيل التلقائي للمدينة (4 بناء · 2 بحث) متاحة حصريًا لمشتركي باقة «المستشار الذكي حكيم» من المتجر الرسمي.'}
-                      </span>
-                      <CommandButton
-                        variant="primary"
-                        size="xs"
-                        icon={Zap}
-                        onClick={() => {
-                          if (hasPaidHakim) {
-                            onToggleSmartBot();
-                          } else if (onOpenStore) {
-                            onOpenStore();
-                          } else {
-                            onNavigateAndFocus('store');
-                            onClose();
-                          }
-                        }}
-                      >
-                        {hasPaidHakim
-                          ? 'استئناف العمل التلقائي'
-                          : 'اشترك في المستشار الذكي من المتجر'}
-                      </CommandButton>
-                    </div>
-                  )}
+              />
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {(Object.keys(SMART_BOT_PLANS) as SmartBotPlanId[]).map((pid) => {
-                      const p = SMART_BOT_PLANS[pid];
-                      const selected = state.botConfig.planId === pid;
-                      return (
-                        <button
-                          key={pid}
-                          type="button"
-                          onClick={() => {
-                            onUpdateBotConfig({ planId: pid, autoDevelopCity: true });
-                          }}
-                          className={`p-3.5 rounded-lg border text-right transition-colors space-y-1.5 ${
-                            selected
-                              ? 'eci-surface-elevated border-amber-400/75 border-r-[3px] border-r-amber-400 text-slate-100'
-                              : 'eci-surface border-slate-800 hover:border-slate-600 text-slate-300'
+              {!isSmart && (
+                <div className="bg-[#120E05] border-b border-amber-500/30 px-3.5 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-amber-200">
+                    {hasPaidHakim
+                      ? 'اشتراكك في المستشار الذكي «حكيم» نشط — يمكنك استئناف التشغيل التلقائي ليتولى البناء والأبحاث والأسطول فورًا.'
+                      : 'ميزة التشغيل التلقائي للمدينة (4 بناء · 2 بحث) متاحة حصريًا لمشتركي باقة «المستشار الذكي حكيم» من المتجر الرسمي.'}
+                  </span>
+                  <CommandButton
+                    variant="primary"
+                    size="xs"
+                    icon={Zap}
+                    onClick={() => {
+                      if (hasPaidHakim) {
+                        onToggleSmartBot();
+                      } else {
+                        handleOpenStoreOrNavigate();
+                      }
+                    }}
+                  >
+                    {hasPaidHakim
+                      ? 'استئناف العمل التلقائي'
+                      : 'اشترك في المستشار الذكي من المتجر'}
+                  </CommandButton>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 border-b border-slate-800/90 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800/85">
+                {(Object.keys(SMART_BOT_PLANS) as SmartBotPlanId[]).map((pid, idx) => {
+                  const p = SMART_BOT_PLANS[pid];
+                  const selected = state.botConfig.planId === pid;
+                  const topRowDivider = idx >= 2 ? 'sm:border-t sm:border-slate-800/85' : '';
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => {
+                        onUpdateBotConfig({ planId: pid, autoDevelopCity: true });
+                      }}
+                      className={`px-3.5 sm:px-5 py-3 text-right transition-colors space-y-1 cursor-pointer ${topRowDivider} ${
+                        selected
+                          ? 'bg-[#0B1932] shadow-[inset_0_2px_0_#D4A338] text-slate-100'
+                          : 'bg-[#060D1A] hover:bg-[#091529] text-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-amber-300 text-xs">{p.name}</span>
+                        <span
+                          className={`text-[10px] font-bold ${
+                            selected ? 'text-emerald-300' : 'text-slate-500'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-amber-300">{p.name}</span>
-                            {selected ? (
-                              <CommandStatusTag tone="economy">
-                                {isSmart ? 'قيد التنفيذ التلقائي' : 'خطة محددة'}
-                              </CommandStatusTag>
-                            ) : (
-                              <span className="text-[10px] text-slate-400">
-                                اعتماد وتشغيل تلقائي
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-slate-400 leading-relaxed">
-                            {p.tagline}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </CommandGroup>
+                          {selected
+                            ? isSmart
+                              ? 'قيد التنفيذ الآلي'
+                              : 'المذهب المحدد'
+                            : 'اعتماد وتشغيل'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        {p.tagline}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
 
-              {/* Multi-Horizon Roadmap */}
-              <div className="eci-surface rounded-lg border border-slate-800/90 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-slate-800/80">
-                {activePlan.horizons.map((h) => (
-                  <div key={h.phase} className="p-3 space-y-1">
-                    <div className="font-bold text-sky-300">{h.phase}</div>
+            {/* Section E: 3-Horizon Timeline & Milestones */}
+            <section>
+              <CommandSectionBar
+                icon={CheckCircle2}
+                title="الأفق التنفيذي ومؤشرات الإنجاز"
+                meta={`${completedMilestonesCount}/${analysis.milestones.length} منجز`}
+              />
+
+              <div className="grid grid-cols-1 md:grid-cols-3 border-b border-slate-800/90 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-slate-800/85 bg-[#071020]">
+                {activePlan.horizons.map((h, i) => (
+                  <div key={h.phase} className="px-3.5 sm:px-5 py-2.5 space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-bold text-sky-300">
+                      <span className="font-num text-[10px] text-slate-500">
+                        {String(i + 1).padStart(2, '0')}
+                      </span>
+                      <span>{h.phase}</span>
+                    </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">{h.goal}</p>
                   </div>
                 ))}
               </div>
 
-              {/* Strategic Milestones */}
-              <CommandGroup title="مؤشرات التقدم في الخطة الاستراتيجية" icon={CheckCircle2}>
-                <div className="space-y-1.5">
-                  {analysis.milestones.map((m) => (
-                    <div key={m.label} className="flex items-center gap-2 py-1 border-b border-slate-800/60 last:border-b-0">
+              <div className="h-[2px] w-full bg-slate-900">
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-300"
+                  style={{ width: `${milestoneCompletionPct}%` }}
+                />
+              </div>
+
+              <div className="divide-y divide-slate-800/65">
+                {analysis.milestones.map((m) => (
+                  <div
+                    key={m.label}
+                    className="px-3.5 sm:px-5 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <CheckCircle2
-                        className={`w-4 h-4 shrink-0 ${
+                        className={`w-3.5 h-3.5 shrink-0 ${
                           m.completed ? 'text-emerald-400' : 'text-slate-600'
                         }`}
                       />
                       <span
-                        className={
+                        className={`text-[11px] truncate ${
                           m.completed ? 'text-emerald-200 font-semibold' : 'text-slate-400'
-                        }
+                        }`}
                       >
                         {m.label}
                       </span>
                     </div>
-                  ))}
-                </div>
-              </CommandGroup>
-            </>
-          )}
+                    <span
+                      className={`text-[10px] font-bold shrink-0 ${
+                        m.completed ? 'text-emerald-400' : 'text-slate-500'
+                      }`}
+                    >
+                      {m.completed ? 'مكتمل' : 'قيد التقدم'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
 
-          {/* TAB 3: Execution Delegation Controls */}
-          {tab === 'delegation' && (
-            <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {/* Auto City Development Delegation */}
-                <div className="eci-surface p-4 rounded-lg border border-slate-800/90 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
+        {/* TAB 2: Knowledge Base & Field Briefings */}
+        {tab === 'qa' && (
+          <div className="flex-1 min-h-0 flex flex-col text-xs bg-[#060D1A]">
+            {/* Topic Filter Sub-Rail */}
+            <div className="bg-[#071020] border-b border-slate-800/90 flex items-stretch overflow-x-auto no-scrollbar shrink-0">
+              {ADVISOR_QUICK_CATEGORIES.map((cat) => {
+                const active = selectedQaCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSelectedQaCategory(cat.id)}
+                    className={`min-h-[40px] px-3.5 py-2 text-[11px] font-bold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                      active
+                        ? 'border-b-sky-400 text-sky-200 bg-[#0B172C]'
+                        : 'border-b-transparent text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Quick-Dispatch Questions Index */}
+            <div className="border-b border-slate-800/90 divide-y divide-slate-800/65 shrink-0 max-h-40 overflow-y-auto">
+              {activeCategoryObj.questions.map((qText, i) => (
+                <button
+                  key={qText}
+                  type="button"
+                  onClick={() => handleAskQuestion(qText)}
+                  className="w-full px-3.5 sm:px-5 py-2 flex items-center justify-between gap-2 text-right hover:bg-[#0A162B] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="font-num text-[10px] font-bold text-slate-500 w-4 shrink-0">
+                      {String(i + 1).padStart(2, '0')}
+                    </span>
+                    <span className="text-[11px] text-slate-200 truncate">{qText}</span>
+                  </div>
+                  <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                </button>
+              ))}
+            </div>
+
+            {/* Chronological Briefings Feed */}
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-800/75">
+              {messages.map((msg) =>
+                msg.sender === 'player' ? (
+                  <div
+                    key={msg.id}
+                    className="px-3.5 sm:px-5 py-2.5 bg-[#0B1B36] flex items-center gap-2.5"
+                  >
+                    <span className="text-[10px] font-bold text-sky-300 shrink-0">
+                      [القائد]
+                    </span>
+                    <span className="text-xs font-semibold text-white">{msg.text}</span>
+                  </div>
+                ) : (
+                  msg.qa && (
+                    <div
+                      key={msg.id}
+                      className="px-3.5 sm:px-5 py-3 bg-[#071020] space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img
+                            src={freePortraitUrl}
+                            alt="المستشار طارق"
+                            referrerPolicy="no-referrer"
+                            className="w-6 h-6 rounded-[2px] object-cover border border-sky-400/60 shrink-0"
+                          />
+                          <span className="font-bold text-amber-300 text-xs truncate">
+                            {msg.qa.topicTitle}
+                          </span>
+                        </div>
+                        {msg.qa.action && (
+                          <CommandButton
+                            variant="economy"
+                            size="xs"
+                            icon={Compass}
+                            onClick={() => handleActionLink(msg.qa?.action)}
+                          >
+                            {msg.qa.action.label}
+                          </CommandButton>
+                        )}
+                      </div>
+
+                      <div className="space-y-1 text-slate-200 leading-relaxed ps-8">
+                        {msg.qa.answerLines.map((line, i) => (
+                          <p key={i}>{line}</p>
+                        ))}
+                      </div>
+
+                      {msg.qa.tips.length > 0 && (
+                        <div className="ps-8 pt-1.5 border-t border-slate-800/70 space-y-1">
+                          {msg.qa.tips.map((tip, i) => (
+                            <div key={i} className="text-[11px] text-emerald-300">
+                              · {tip}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                )
+              )}
+            </div>
+
+            {/* Docked Command Inquiry Input */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleAskQuestion(questionInput);
+              }}
+              className="shrink-0 bg-[#081224] border-t border-slate-800/90 px-3.5 sm:px-5 py-2.5 flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={questionInput}
+                onChange={(e) => setQuestionInput(e.target.value)}
+                placeholder="استفسر عن المبنى الرئيسي، المخزن، الميناء، النفط، السوق، أو الجيش..."
+                className="flex-1 min-h-[42px] px-3 py-2 rounded-[3px] bg-[#050B16] border border-slate-700/85 focus:border-[#D4A338]/75 outline-none text-slate-100 text-xs"
+              />
+              <CommandButton type="submit" variant="primary" size="md" icon={Send}>
+                إرسال
+              </CommandButton>
+            </form>
+          </div>
+        )}
+
+        {/* TAB 3: Sector Delegation Controls */}
+        {tab === 'delegation' && (
+          <div className="flex-1 min-h-0 overflow-y-auto text-xs bg-[#060D1A]">
+            <CommandSectionBar
+              icon={Wrench}
+              title="ضبط تفويض القطاعات التشغيلية"
+              meta={isSmart ? 'التشغيل الآلي مفعل' : 'تفعيل يدوي'}
+            />
+
+            <div className="grid grid-cols-1 md:grid-cols-2 border-b border-slate-800/90 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-slate-800/85">
+              {/* Sector 1: City Development & Maritime */}
+              <div className="px-3.5 sm:px-5 py-4 space-y-3 flex flex-col justify-between">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <Wrench className="w-4 h-4 text-sky-400 shrink-0" />
-                      <span className="font-bold text-slate-100 text-sm">
-                        تفويض تطوير المدينة والأبحاث والميناء
+                      <span className="font-bold text-slate-100 text-xs sm:text-sm truncate">
+                        تطوير المدينة والأبحاث والميناء
                       </span>
                     </div>
                     <CommandButton
@@ -614,12 +937,15 @@ export const BotModal: React.FC<{
                         })
                       }
                     >
-                      {state.botConfig.autoDevelopCity ? 'مفوض' : 'معطل'}
+                      {state.botConfig.autoDevelopCity ? 'مفوّض' : 'معطّل'}
                     </CommandButton>
                   </div>
-                  <p className="text-slate-400 leading-relaxed">
-                    ينفذ المستشار تلقائيًا خطوات المسار الحرج للمبنى الرئيسي، يوسع المخزن لتقليل الفائض المكشوف، يطلق الأبحاث المتوافقة مع «{activePlan.name}»، ويشغّل القوافل البحرية ومسح النفط.
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    ينفذ خطوات المسار الحرج للمبنى الرئيسي، يوسع المخزن لتقليل الفائض المكشوف، يطلق الأبحاث المتوافقة مع «{activePlan.name}»، ويشغّل القوافل البحرية ومسح النفط.
                   </p>
+                </div>
+
+                <div className="pt-2 border-t border-slate-800/75">
                   <CommandButton
                     variant="primary"
                     size="sm"
@@ -630,19 +956,23 @@ export const BotModal: React.FC<{
                     تشغيل دورة تنفيذ ذكية الآن
                   </CommandButton>
                 </div>
+              </div>
 
-                {/* Auto Resource Field Raids Delegation */}
-                <div className="eci-surface p-4 rounded-lg border border-slate-800/90 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
+              {/* Sector 2: Resource Field Raids */}
+              <div className="px-3.5 sm:px-5 py-4 space-y-3 flex flex-col justify-between">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <Swords className="w-4 h-4 text-amber-400 shrink-0" />
-                      <span className="font-bold text-slate-100 text-sm">
-                        تفويض مهاجمة حقول الموارد
+                      <span className="font-bold text-slate-100 text-xs sm:text-sm truncate">
+                        حملات حقول الموارد الاستراتيجية
                       </span>
                     </div>
                     <CommandButton
                       size="xs"
-                      variant={state.botConfig.autoRaidResourceFields ? 'economy' : 'secondary'}
+                      variant={
+                        state.botConfig.autoRaidResourceFields ? 'economy' : 'secondary'
+                      }
                       selected={state.botConfig.autoRaidResourceFields}
                       icon={state.botConfig.autoRaidResourceFields ? Check : undefined}
                       onClick={() =>
@@ -652,41 +982,46 @@ export const BotModal: React.FC<{
                         })
                       }
                     >
-                      {state.botConfig.autoRaidResourceFields ? 'مفوض' : 'معطل'}
+                      {state.botConfig.autoRaidResourceFields ? 'مفوّض' : 'معطّل'}
                     </CommandButton>
                   </div>
-                  <p className="text-slate-400 leading-relaxed">
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
                     يرسل حملات آلية إلى حقول الموارد الاستراتيجية لجلب القمح والخشب والحديد دون المساس بمدن اللاعبين.
                   </p>
 
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-300">نسبة الحامية الدفاعية المحجوزة بالمدينة</span>
+                  {/* Segmented Reserve Bar */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-300">نسبة الحامية الدفاعية المحجوزة</span>
                       <span className="font-num font-bold text-amber-300">
                         {state.botConfig.minGarrisonReservePct}%
                       </span>
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {[30, 50, 70].map((pct) => (
-                        <CommandButton
-                          key={pct}
-                          size="xs"
-                          variant={
-                            state.botConfig.minGarrisonReservePct === pct
-                              ? 'primary'
-                              : 'secondary'
-                          }
-                          selected={state.botConfig.minGarrisonReservePct === pct}
-                          onClick={() =>
-                            onUpdateBotConfig({ minGarrisonReservePct: pct })
-                          }
-                        >
-                          <span className="font-num">{pct}%</span>
-                        </CommandButton>
-                      ))}
+                    <div className="grid grid-cols-3 border border-slate-800 rounded-[3px] overflow-hidden divide-x divide-x-reverse divide-slate-800">
+                      {[30, 50, 70].map((pct) => {
+                        const active = state.botConfig.minGarrisonReservePct === pct;
+                        return (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() =>
+                              onUpdateBotConfig({ minGarrisonReservePct: pct })
+                            }
+                            className={`min-h-[38px] font-num font-bold text-xs transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#1D4ED8] text-white'
+                                : 'bg-[#071020] text-slate-400 hover:bg-[#0D1A33] hover:text-slate-200'
+                            }`}
+                          >
+                            {pct}%
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
+                </div>
 
+                <div className="pt-2 border-t border-slate-800/75">
                   <CommandButton
                     variant="military"
                     size="sm"
@@ -698,157 +1033,185 @@ export const BotModal: React.FC<{
                   </CommandButton>
                 </div>
               </div>
+            </div>
 
-              {!isSmart && (
-                <div className="p-3.5 rounded-lg bg-amber-950/25 border border-amber-500/40 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-amber-200">
-                    <ShieldAlert className="w-4 h-4 shrink-0" />
-                    <span>
-                      {hasPaidHakim
-                        ? 'اشتراكك نشط — يمكنك تشغيل المستشار الذكي (4 خانات بناء · 2 بحث) الآن.'
-                        : 'التشغيل التلقائي المستمر و(4 خانات بناء · 2 بحث) يتطلب الاشتراك المدفوع في «المستشار الذكي حكيم» من المتجر.'}
-                    </span>
-                  </div>
-                  <CommandButton
-                    variant="primary"
-                    size="xs"
-                    icon={Sparkles}
-                    onClick={() => {
-                      if (hasPaidHakim) {
-                        onToggleSmartBot();
-                      } else if (onOpenStore) {
-                        onOpenStore();
-                      } else {
-                        onNavigateAndFocus('store');
-                        onClose();
-                      }
-                    }}
-                  >
-                    {hasPaidHakim ? 'تشغيل المستشار الذكي' : 'الانتقال للمتجر للاشتراك'}
-                  </CommandButton>
+            {!isSmart && (
+              <div className="bg-[#120E05] border-b border-amber-500/30 px-3.5 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-amber-200 text-[11px]">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>
+                    {hasPaidHakim
+                      ? 'اشتراكك نشط — يمكنك تشغيل المستشار الذكي (4 خانات بناء · 2 بحث) الآن.'
+                      : 'التشغيل التلقائي المستمر و(4 خانات بناء · 2 بحث) يتطلب الاشتراك المدفوع في «المستشار الذكي حكيم» من المتجر.'}
+                  </span>
                 </div>
-              )}
-
-              <div className="eci-surface-inset p-4 rounded-lg border border-slate-800/85 space-y-1.5">
-                <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>حدود التفويض السيادي (لا ينفذها المستشار أبدًا دون أمر اللاعب):</span>
-                </div>
-                <p className="text-slate-400 leading-relaxed">
-                  صفقات البيع والشراء في السوق · الهجوم على مدن اللاعبين · إعلان الحروب التحالفية · اختيار التخصص الرئيسي والثانوي.
-                </p>
+                <CommandButton
+                  variant="primary"
+                  size="xs"
+                  icon={Sparkles}
+                  onClick={() => {
+                    if (hasPaidHakim) {
+                      onToggleSmartBot();
+                    } else {
+                      handleOpenStoreOrNavigate();
+                    }
+                  }}
+                >
+                  {hasPaidHakim ? 'تشغيل المستشار الذكي' : 'الانتقال للمتجر للاشتراك'}
+                </CommandButton>
               </div>
-            </>
-          )}
+            )}
 
-          {/* TAB 4: Free Advisor vs Smart Advisor Tiers */}
-          {tab === 'tiers' && (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="eci-surface p-4 rounded-lg border border-sky-500/35 space-y-3">
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={FREE_ADVISOR_PORTRAIT}
-                      alt="المساعد المجاني طارق"
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-md object-cover border border-sky-400"
-                    />
-                    <div>
-                      <div className="font-bold text-sky-300 text-sm">
-                        المستشار المجاني (طارق) — دائم
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        مرشد الأساسيات وإدارة المدينة
-                      </div>
-                    </div>
-                  </div>
-                  <ul className="space-y-1.5 text-slate-300">
-                    <li>· خانتا بناء متزامنتان (2) + خانة بحث واحدة (1)</li>
-                    <li>· إجابات تفاعلية كاملة عن كل قوانين وأساسيات ENGINORA CITY</li>
-                    <li>· قراءة لحظية لنواقص المبنى الرئيسي والمخزن والميناء والأبحاث</li>
-                    <li>· تنفيذ فوري لخطوة الخطة يدويًا بضغطة زر</li>
-                  </ul>
-                </div>
+            {/* Sovereign Limits Footer */}
+            <div className="px-3.5 sm:px-5 py-3.5 bg-[#071020] space-y-1.5">
+              <div className="font-bold text-slate-200 flex items-center gap-1.5 text-xs">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>حدود التفويض السيادي (تتطلب أمر القائد المباشر دائمًا)</span>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                صفقات البيع والشراء في السوق · الهجوم على مدن اللاعبين · إعلان الحروب التحالفية · اختيار التخصص الرئيسي والثانوي.
+              </p>
+            </div>
+          </div>
+        )}
 
+        {/* TAB 4: Advisor Clearance Comparison Matrix */}
+        {tab === 'tiers' && (
+          <div className="flex-1 min-h-0 flex flex-col justify-between text-xs bg-[#060D1A]">
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 border-b border-slate-800/90 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-800/85">
+                {/* Free Advisor Column */}
                 <div
-                  className={`p-4 rounded-lg border space-y-3 ${
-                    state.smartBotActive
-                      ? 'eci-surface-elevated border-amber-400/70 border-r-[3px] border-r-amber-400'
-                      : 'eci-surface border-slate-800'
+                  className={`px-3.5 sm:px-5 py-4 space-y-3 ${
+                    !isSmart ? 'bg-[#081429]' : 'bg-[#060D1A]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+                    <div className="flex items-center gap-3 min-w-0">
                       <img
-                        src={SMART_ADVISOR_PORTRAIT}
+                        src={freePortraitUrl}
+                        alt="المساعد المجاني طارق"
+                        referrerPolicy="no-referrer"
+                        className="w-11 h-11 rounded-[3px] object-cover border border-blue-500/70 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-bold text-sky-300 text-sm truncate">
+                          المستشار طارق (دائم)
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          مرشد الأساسيات وإدارة المدينة
+                        </div>
+                      </div>
+                    </div>
+                    {!isSmart && (
+                      <span className="text-[10px] font-bold text-sky-300 shrink-0">
+                        نشط الآن
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="divide-y divide-slate-800/65 text-slate-300">
+                    <div className="py-2 flex items-center justify-between">
+                      <span className="text-slate-400">السعة التشغيلية</span>
+                      <span className="font-num font-bold text-sky-300">
+                        2 بناء · 1 بحث
+                      </span>
+                    </div>
+                    <div className="py-2">
+                      إجابات تفاعلية كاملة عن كل قوانين وأساسيات ENGINORA CITY
+                    </div>
+                    <div className="py-2">
+                      قراءة لحظية لنواقص المبنى الرئيسي والمخزن والميناء والأبحاث
+                    </div>
+                    <div className="py-2">
+                      تنفيذ فوري لخطوة الخطة يدويًا بضغطة زر
+                    </div>
+                  </div>
+                </div>
+
+                {/* Smart Advisor Column */}
+                <div
+                  className={`px-3.5 sm:px-5 py-4 space-y-3 ${
+                    isSmart
+                      ? 'bg-[#0C1931] shadow-[inset_0_2px_0_#D4A338]'
+                      : 'bg-[#060D1A]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={smartPortraitUrl}
                         alt="المستشار الذكي حكيم"
                         referrerPolicy="no-referrer"
-                        className="w-12 h-12 rounded-md object-cover border border-amber-400"
+                        className="w-11 h-11 rounded-[3px] object-cover border border-[#D4A338]/75 shrink-0"
                       />
-                      <div>
-                        <div className="font-bold text-amber-300 text-sm">
-                          المستشار الذكي (حكيم) — 3 أشهر
+                      <div className="min-w-0">
+                        <div className="font-bold text-amber-300 text-sm truncate">
+                          المستشار حكيم ({state.adminConfig.hakimDurationDays} يومًا)
                         </div>
                         <div className="text-[11px] text-slate-400">
                           مخطط استراتيجي ومنفذ ذاتي
                         </div>
                       </div>
                     </div>
-                    {state.smartBotActive && state.smartBotExpiresAt && (
-                      <CommandStatusTag tone="gold">
-                        <span className="font-num">
-                          متبقي {formatDuration((state.smartBotExpiresAt - now) / 1000)}
-                        </span>
-                      </CommandStatusTag>
+                    {isSmart && state.smartBotExpiresAt && (
+                      <span className="font-num text-[10px] font-bold text-amber-300 shrink-0">
+                        متبقي {formatDuration((state.smartBotExpiresAt - now) / 1000)}
+                      </span>
                     )}
                   </div>
-                  <ul className="space-y-1.5 text-slate-300">
-                    <li>· 4 خانات بناء متزامنة + خانتا أبحاث متزامنتان (2)</li>
-                    <li>· تحليل المسار الحرج ومنع امتلاء المخزن تلقائيًا</li>
-                    <li>· تشغيل آلي للبناء، الأبحاث، القوافل البحرية، ومسح النفط</li>
-                    <li>· تفويض حملات حقول الموارد وحفظ الحامية (بدون تجديد تلقائي)</li>
-                  </ul>
+
+                  <div className="divide-y divide-slate-800/65 text-slate-300">
+                    <div className="py-2 flex items-center justify-between">
+                      <span className="text-slate-400">السعة التشغيلية</span>
+                      <span className="font-num font-bold text-amber-300">
+                        4 بناء · 2 بحث
+                      </span>
+                    </div>
+                    <div className="py-2">
+                      تحليل المسار الحرج ومنع امتلاء المخزن تلقائيًا
+                    </div>
+                    <div className="py-2">
+                      تشغيل آلي للبناء، الأبحاث، القوافل البحرية، ومسح النفط
+                    </div>
+                    <div className="py-2">
+                      تفويض حملات حقول الموارد وحفظ الحامية (بدون تجديد تلقائي)
+                    </div>
+                  </div>
                 </div>
               </div>
+            </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
-                <span className="text-slate-300">
-                  {hasPaidHakim
-                    ? 'حالة اشتراكك في المستشار الذكي حكيم: مفعّل ونشط.'
-                    : `اشتراك المستشار الذكي حكيم (${state.adminConfig.hakimPriceSar} ريال / ${state.adminConfig.hakimDurationDays} يومًا) متاح عبر المتجر الرسمي فقط.`}
-                </span>
-                {hasPaidHakim ? (
-                  <CommandButton
-                    variant={state.smartBotActive ? 'secondary' : 'economy'}
-                    size="sm"
-                    icon={Check}
-                    onClick={onToggleSmartBot}
-                  >
-                    {state.smartBotActive
-                      ? 'إيقاف التشغيل التلقائي مؤقتًا'
-                      : 'استئناف عمل المستشار الذكي (4/2)'}
-                  </CommandButton>
-                ) : (
-                  <CommandButton
-                    variant="primary"
-                    size="sm"
-                    icon={Sparkles}
-                    onClick={() => {
-                      if (onOpenStore) {
-                        onOpenStore();
-                      } else {
-                        onNavigateAndFocus('store');
-                        onClose();
-                      }
-                    }}
-                  >
-                    اشترك في المستشار الذكي حكيم من المتجر
-                  </CommandButton>
-                )}
-              </div>
-            </>
-          )}
-        </div>
+            <footer className="eci-console-bar border-t border-b-0 border-slate-800/90 px-3.5 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <span className="text-slate-300 text-[11px]">
+                {hasPaidHakim
+                  ? 'حالة اشتراكك في المستشار الذكي حكيم: مفعّل ونشط.'
+                  : `اشتراك المستشار الذكي حكيم (${state.adminConfig.hakimPriceSar} ريال / ${state.adminConfig.hakimDurationDays} يومًا) متاح عبر المتجر الرسمي فقط.`}
+              </span>
+              {hasPaidHakim ? (
+                <CommandButton
+                  variant={isSmart ? 'secondary' : 'economy'}
+                  size="sm"
+                  icon={Check}
+                  onClick={onToggleSmartBot}
+                >
+                  {isSmart
+                    ? 'إيقاف التشغيل التلقائي مؤقتًا'
+                    : 'استئناف عمل المستشار الذكي (4/2)'}
+                </CommandButton>
+              ) : (
+                <CommandButton
+                  variant="primary"
+                  size="sm"
+                  icon={Sparkles}
+                  onClick={handleOpenStoreOrNavigate}
+                >
+                  اشترك في المستشار الذكي حكيم من المتجر
+                </CommandButton>
+              )}
+            </footer>
+          </div>
+        )}
       </div>
     </div>
   );

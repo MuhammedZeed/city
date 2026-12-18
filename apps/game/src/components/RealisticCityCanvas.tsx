@@ -42,6 +42,7 @@ import {
   WaterHoverEntity,
 } from './CoastalWaterLayer';
 import { CommandButton } from './PanelPrimitives';
+import { useMapGestures } from '../utils/mapGestures';
 
 interface RealisticCityCanvasProps {
   state: GameState;
@@ -86,16 +87,25 @@ function plotToUV(plot: CityPlotDef): { u: number; v: number } {
   return { u: pair[0], v: pair[1] };
 }
 
-function getDefaultZoom(): number {
-  if (typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 500)) {
-    return 0.58;
+const MIN_CITY_ZOOM = 0.34;
+const MAX_CITY_ZOOM = 2.0;
+
+function getDefaultZoom(vw?: number, vh?: number): number {
+  const w = vw ?? (typeof window !== 'undefined' ? window.innerWidth : 1280);
+  const h = vh ?? (typeof window !== 'undefined' ? window.innerHeight : 720);
+  if (w > h && h <= 540) {
+    // Mobile landscape: fit core island cleanly inside short vertical height
+    return Math.max(0.38, Math.min(0.62, Number((h / 650).toFixed(3))));
+  }
+  if (w < 640 || h < 500) {
+    return 0.56;
   }
   return 0.92;
 }
 
 function clampCamPan(x: number, y: number, zoom: number): { x: number; y: number } {
-  const maxX = Math.max(320, STAGE_W * zoom * 0.36);
-  const maxY = Math.max(190, STAGE_H * zoom * 0.36);
+  const maxX = Math.max(360, STAGE_W * zoom * 0.44);
+  const maxY = Math.max(220, STAGE_H * zoom * 0.44);
   return {
     x: Math.max(-maxX, Math.min(maxX, x)),
     y: Math.max(-maxY, Math.min(maxY, y)),
@@ -138,84 +148,89 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
     null
   );
   const lastLivingHoverIdRef = useRef<string | null>(null);
+  const lastLandscapeStateRef = useRef<boolean>(
+    typeof window !== 'undefined' ? window.innerWidth > window.innerHeight && window.innerHeight <= 540 : false
+  );
 
-  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
-  const dragRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastY: number;
-    moved: boolean;
-  }>({
-    active: false,
-    startX: 0,
-    startY: 0,
-    lastX: 0,
-    lastY: 0,
-    moved: false,
-  });
+  const resolveStagePoint = useCallback((clientX: number, clientY: number) => {
+    const el = stageRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * STAGE_W,
+      y: ((clientY - rect.top) / rect.height) * STAGE_H,
+    };
+  }, []);
 
-  // Smooth spring/damped RAF loop driving transform directly on stageRef
-  useEffect(() => {
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    let rafId = 0;
-    let prevMs = performance.now();
-
-    const applyTransform = (cam: { x: number; y: number; zoom: number }) => {
+  const {
+    canTap,
+    stepZoomAnchored,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handleWheel,
+  } = useMapGestures({
+    viewportRef,
+    targetCamRef,
+    currentCamRef,
+    minZoom: MIN_CITY_ZOOM,
+    maxZoom: MAX_CITY_ZOOM,
+    clampPan: clampCamPan,
+    onCameraTransform: (cam) => {
       const el = stageRef.current;
       if (!el) return;
       el.style.transform = `translate3d(${cam.x.toFixed(2)}px, ${cam.y.toFixed(
         2
       )}px, 0) scale(${cam.zoom.toFixed(4)})`;
-    };
-
-    applyTransform(currentCamRef.current);
-
-    const tick = (nowMs: number) => {
-      const dt = Math.min(0.05, Math.max(0.004, (nowMs - prevMs) / 1000));
-      prevMs = nowMs;
-
-      const t = targetCamRef.current;
-      const c = currentCamRef.current;
-
-      if (reducedMotion) {
-        c.x = t.x;
-        c.y = t.y;
-        c.zoom = t.zoom;
-        applyTransform(c);
-      } else {
-        const stiffness = dragRef.current.active ? 28 : 11.5;
-        const alpha = 1 - Math.exp(-stiffness * dt);
-        const dx = t.x - c.x;
-        const dy = t.y - c.y;
-        const dz = t.zoom - c.zoom;
-        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 || Math.abs(dz) > 0.0002) {
-          c.x += dx * alpha;
-          c.y += dy * alpha;
-          c.zoom += dz * alpha;
-          applyTransform(c);
-        } else if (c.x !== t.x || c.y !== t.y || c.zoom !== t.zoom) {
-          c.x = t.x;
-          c.y = t.y;
-          c.zoom = t.zoom;
-          applyTransform(c);
-        }
+    },
+    onHoverMove: (clientX, clientY) => {
+      if (!livingHitTestRef.current) return;
+      const stagePt = resolveStagePoint(clientX, clientY);
+      if (!stagePt) return;
+      const hit = livingHitTestRef.current(stagePt.x, stagePt.y);
+      const nextId = hit?.id ?? null;
+      if (nextId !== lastLivingHoverIdRef.current) {
+        lastLivingHoverIdRef.current = nextId;
+        setHoveredLivingEntity(hit);
       }
+    },
+  });
 
-      rafId = requestAnimationFrame(tick);
+  // Auto-adapt fit zoom smoothly when phone switches between portrait & landscape
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const handleViewportChange = () => {
+      const rect = vp.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const isLandPhone =
+        typeof window !== 'undefined' &&
+        window.innerWidth > window.innerHeight &&
+        window.innerHeight <= 540;
+      if (isLandPhone !== lastLandscapeStateRef.current) {
+        lastLandscapeStateRef.current = isLandPhone;
+        const fitZoom = getDefaultZoom(rect.width, rect.height);
+        const clamped = clampCamPan(0, 0, fitZoom);
+        targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: fitZoom };
+      } else {
+        const t = targetCamRef.current;
+        const clamped = clampCamPan(t.x, t.y, t.zoom);
+        targetCamRef.current = { ...t, x: clamped.x, y: clamped.y };
+      }
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleViewportChange) : null;
+    ro?.observe(vp);
+    window.addEventListener('orientationchange', handleViewportChange);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('orientationchange', handleViewportChange);
+    };
   }, []);
 
   const flyToUV = useCallback((u: number, v: number, zoom: number) => {
-    const clampedZoom = Math.max(0.5, Math.min(1.85, zoom));
+    const clampedZoom = Math.max(MIN_CITY_ZOOM, Math.min(MAX_CITY_ZOOM, zoom));
     const dxStage = (u - 0.5) * STAGE_W;
     const dyStage = (v - 0.5) * STAGE_H;
     const clamped = clampCamPan(-dxStage * clampedZoom, -dyStage * clampedZoom, clampedZoom);
@@ -226,27 +241,11 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
     };
   }, []);
 
-  const stepZoomAnchored = useCallback((deltaZoom: number, clientX?: number, clientY?: number) => {
-    const t = targetCamRef.current;
-    const nextZoom = Math.max(0.5, Math.min(1.85, Number((t.zoom + deltaZoom).toFixed(3))));
-    if (nextZoom === t.zoom) return;
-
-    const vp = viewportRef.current;
-    if (vp && clientX !== undefined && clientY !== undefined) {
-      const rect = vp.getBoundingClientRect();
-      const cx = clientX - (rect.left + rect.width * 0.5);
-      const cy = clientY - (rect.top + rect.height * 0.5);
-      const ratio = nextZoom / t.zoom;
-      const nextX = cx - (cx - t.x) * ratio;
-      const nextY = cy - (cy - t.y) * ratio;
-      const clamped = clampCamPan(nextX, nextY, nextZoom);
-      targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
-    } else {
-      const ratio = nextZoom / t.zoom;
-      const clamped = clampCamPan(t.x * ratio, t.y * ratio, nextZoom);
-      targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
-    }
-  }, []);
+  const resetToCityFit = useCallback(() => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const fitZoom = getDefaultZoom(rect?.width, rect?.height);
+    flyToUV(0.5, 0.5, fitZoom);
+  }, [flyToUV]);
 
   // Keyboard Arrow / WASD smooth panning
   useEffect(() => {
@@ -307,117 +306,8 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
     })).sort((a, b) => a.uv.v - b.uv.v);
   }, []);
 
-  const resolveStagePoint = (clientX: number, clientY: number) => {
-    const el = stageRef.current;
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    return {
-      x: ((clientX - rect.left) / rect.width) * STAGE_W,
-      y: ((clientY - rect.top) / rect.height) * STAGE_H,
-    };
-  };
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (pointersRef.current.size === 1) {
-      pinchRef.current = null;
-      dragRef.current = {
-        active: true,
-        startX: e.clientX,
-        startY: e.clientY,
-        lastX: e.clientX,
-        lastY: e.clientY,
-        moved: false,
-      };
-    } else if (pointersRef.current.size >= 2) {
-      const pts = Array.from(pointersRef.current.values());
-      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      pinchRef.current = {
-        dist,
-        midX: (pts[0].x + pts[1].x) / 2,
-        midY: (pts[0].y + pts[1].y) / 2,
-      };
-      dragRef.current.active = false;
-      dragRef.current.moved = true;
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current.active && livingHitTestRef.current) {
-      const stagePt = resolveStagePoint(e.clientX, e.clientY);
-      if (stagePt) {
-        const hit = livingHitTestRef.current(stagePt.x, stagePt.y);
-        const nextId = hit?.id ?? null;
-        if (nextId !== lastLivingHoverIdRef.current) {
-          lastLivingHoverIdRef.current = nextId;
-          setHoveredLivingEntity(hit);
-        }
-      }
-    }
-
-    if (!pointersRef.current.has(e.pointerId)) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (pointersRef.current.size >= 2) {
-      const pts = Array.from(pointersRef.current.values());
-      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      const midX = (pts[0].x + pts[1].x) / 2;
-      const midY = (pts[0].y + pts[1].y) / 2;
-      const prev = pinchRef.current;
-
-      if (prev && prev.dist > 8) {
-        const ratio = dist / prev.dist;
-        const t = targetCamRef.current;
-        const nextZoom = Math.max(0.5, Math.min(1.85, Number((t.zoom * ratio).toFixed(3))));
-        const mdx = midX - prev.midX;
-        const mdy = midY - prev.midY;
-        const clamped = clampCamPan(t.x + mdx, t.y + mdy, nextZoom);
-        targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
-      }
-      dragRef.current.moved = true;
-      pinchRef.current = { dist, midX, midY };
-      return;
-    }
-
-    if (!dragRef.current.active) return;
-    const totalDx = e.clientX - dragRef.current.startX;
-    const totalDy = e.clientY - dragRef.current.startY;
-    if (Math.hypot(totalDx, totalDy) > 5) {
-      dragRef.current.moved = true;
-    }
-    const stepDx = e.clientX - dragRef.current.lastX;
-    const stepDy = e.clientY - dragRef.current.lastY;
-    dragRef.current.lastX = e.clientX;
-    dragRef.current.lastY = e.clientY;
-    const t = targetCamRef.current;
-    const clamped = clampCamPan(t.x + stepDx, t.y + stepDy, t.zoom);
-    targetCamRef.current = { ...t, x: clamped.x, y: clamped.y };
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    pointersRef.current.delete(e.pointerId);
-    if (pointersRef.current.size === 1) {
-      const remaining = Array.from(pointersRef.current.values())[0];
-      pinchRef.current = null;
-      dragRef.current = {
-        active: true,
-        startX: remaining.x,
-        startY: remaining.y,
-        lastX: remaining.x,
-        lastY: remaining.y,
-        moved: true,
-      };
-    } else if (pointersRef.current.size === 0) {
-      pinchRef.current = null;
-      dragRef.current.active = false;
-    }
-  };
-
   const handleViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (dragRef.current.moved || !livingHitTestRef.current) return;
+    if (!canTap() || !livingHitTestRef.current) return;
     const stagePt = resolveStagePoint(e.clientX, e.clientY);
     if (!stagePt) return;
     const hit = livingHitTestRef.current(stagePt.x, stagePt.y);
@@ -429,16 +319,10 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const t = targetCamRef.current;
     if (t.zoom >= 1.15) {
-      flyToUV(0.5, 0.5, getDefaultZoom());
+      resetToCityFit();
       return;
     }
     stepZoomAnchored(0.32, e.clientX, e.clientY);
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.11 : -0.11;
-    stepZoomAnchored(delta, e.clientX, e.clientY);
   };
 
   const hoveredInfo = useMemo(() => {
@@ -545,7 +429,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
       onClick={handleViewportClick}
       onDoubleClick={handleDoubleClick}
       onWheel={handleWheel}
-      className={`relative w-full h-full min-h-0 overflow-hidden select-none touch-none active:cursor-grabbing ${
+      className={`eci-map-viewport relative w-full h-full min-h-0 overflow-hidden select-none touch-none active:cursor-grabbing ${
         hoveredWaterEntity || hoveredLivingEntity ? 'cursor-pointer' : 'cursor-grab'
       }`}
       style={{
@@ -573,7 +457,10 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
       />
       {/* Pending Build Banner */}
       {pendingBuildType && (
-        <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md flex items-center justify-between gap-2.5 px-3.5 py-2 eci-surface-elevated border border-sky-400/70 rounded-md">
+        <div
+          data-map-control="true"
+          className="absolute top-2.5 landscape-phone:top-1.5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md flex items-center justify-between gap-2.5 px-3.5 py-2 landscape-phone:py-1 eci-surface-elevated border border-sky-400/70 rounded-md"
+        >
           <span className="text-xs font-semibold text-sky-200 leading-snug">
             اختر قطعة أرض فارغة لبناء: {BUILDINGS_META[pendingBuildType].name}
           </span>
@@ -588,7 +475,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
       )}
 
       {/* Coordinates Badge */}
-      <div className="hidden md:flex absolute top-3 left-3 z-20 pointer-events-none items-center gap-2 px-3 py-1.5 rounded bg-[#060D1A]/92 eci-hairline border text-xs text-slate-200">
+      <div className="hidden md:flex landscape-phone:hidden absolute top-3 left-3 z-20 pointer-events-none items-center gap-2 px-3 py-1.5 rounded bg-[#060D1A]/92 eci-hairline border text-xs text-slate-200">
         <Compass className="w-3.5 h-3.5 text-amber-400" />
         <span>
           {state.cityName} · <span className="font-num text-amber-300">({state.cityCoords.x} | {state.cityCoords.y})</span>
@@ -597,7 +484,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
 
       {/* Hover Tooltip */}
       {hoveredInfo && (
-        <div className="hidden sm:block absolute top-3 right-3 z-30 pointer-events-none px-3 py-1.5 rounded eci-surface-elevated border border-amber-500/45 max-w-xs">
+        <div className="hidden sm:block landscape-phone:hidden absolute top-3 right-3 z-30 pointer-events-none px-3 py-1.5 rounded eci-surface-elevated border border-amber-500/45 max-w-xs">
           <div className="text-xs font-bold text-amber-300">{hoveredInfo.title}</div>
           <div className="text-[11px] text-slate-300">{hoveredInfo.subtitle}</div>
         </div>
@@ -605,16 +492,17 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
 
       {/* Unified Compact Single-Row Camera & Atmosphere Dock (Bottom-Left) */}
       <div
+        data-map-control="true"
         onPointerDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded bg-[#060D1A]/94 eci-hairline border max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar"
+        className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 landscape-phone:bottom-1.5 landscape-phone:left-2 z-20 flex items-center gap-1 p-1 landscape-phone:p-0.5 rounded bg-[#060D1A]/94 eci-hairline border max-w-[calc(100%-1rem)] overflow-x-auto no-scrollbar"
       >
         <button
           type="button"
           title="تكبير"
           aria-label="تكبير"
-          onClick={() => stepZoomAnchored(0.14)}
-          className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300 shrink-0"
+          onClick={() => stepZoomAnchored(0.16)}
+          className="min-w-[36px] min-h-[36px] landscape-phone:min-w-[32px] landscape-phone:min-h-[32px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300 shrink-0"
         >
           <ZoomIn className="w-4 h-4" />
         </button>
@@ -622,8 +510,8 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           type="button"
           title="تصغير"
           aria-label="تصغير"
-          onClick={() => stepZoomAnchored(-0.14)}
-          className="min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300 shrink-0"
+          onClick={() => stepZoomAnchored(-0.16)}
+          className="min-w-[36px] min-h-[36px] landscape-phone:min-w-[32px] landscape-phone:min-h-[32px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300 shrink-0"
         >
           <ZoomOut className="w-4 h-4" />
         </button>
@@ -633,11 +521,11 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
         <button
           type="button"
           title="نظرة شاملة على المدينة"
-          onClick={() => flyToUV(0.5, 0.5, getDefaultZoom())}
-          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap shrink-0"
+          onClick={resetToCityFit}
+          className="min-h-[36px] landscape-phone:min-h-[32px] flex items-center gap-1 px-2 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap shrink-0"
         >
           <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden sm:inline">المدينة</span>
+          <span className="hidden sm:inline landscape-phone:hidden">المدينة</span>
         </button>
         <button
           type="button"
@@ -646,10 +534,10 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
             flyToUV(0.515, 0.451, 1.18);
             onSelectPlot('p-hq');
           }}
-          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap shrink-0"
+          className="min-h-[36px] landscape-phone:min-h-[32px] flex items-center gap-1 px-2 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap shrink-0"
         >
           <Building2 className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-          <span className="hidden md:inline">القيادة</span>
+          <span className="hidden md:inline landscape-phone:hidden">القيادة</span>
         </button>
         <button
           type="button"
@@ -657,33 +545,33 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           onClick={() => {
             const isCompact =
               typeof window !== 'undefined' &&
-              (window.innerWidth < 640 || window.innerHeight < 500);
-            flyToUV(0.79, 0.2, isCompact ? 0.78 : 1.08);
+              (window.innerWidth < 640 || window.innerHeight <= 540);
+            flyToUV(0.79, 0.2, isCompact ? 0.72 : 1.08);
             onSelectPlot('p-seaport');
           }}
-          className="min-h-[34px] sm:min-h-[36px] flex items-center gap-1 px-2 py-1 rounded bg-[#0F1D35] hover:bg-[#152542] border border-sky-500/35 text-xs font-semibold text-sky-200 whitespace-nowrap shrink-0"
+          className="min-h-[36px] landscape-phone:min-h-[32px] flex items-center gap-1 px-2 py-1 rounded bg-[#0F1D35] hover:bg-[#152542] border border-sky-500/35 text-xs font-semibold text-sky-200 whitespace-nowrap shrink-0"
         >
           <Anchor className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-          <span className="hidden sm:inline">الساحل</span>
+          <span className="hidden sm:inline landscape-phone:hidden">الساحل</span>
         </button>
 
         <span className="eci-divider-v h-4 shrink-0" />
 
-        {/* Compact Cycle Toggle on Mobile, Full Segmented Control on lg+ */}
+        {/* Compact Cycle Toggle on Mobile & Landscape Phone, Full Segmented Control on lg+ */}
         <button
           type="button"
           onClick={cycleAtmosphere}
           title={`تبديل الإضاءة (الحالي: ${activeAtmoMeta.label})`}
-          className="lg:hidden min-h-[34px] flex items-center gap-1 px-2 py-1 rounded bg-amber-500/12 border border-amber-500/40 text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0"
+          className="lg:hidden landscape-phone:flex min-h-[34px] landscape-phone:min-h-[32px] flex items-center gap-1 px-2 py-1 rounded bg-amber-500/12 border border-amber-500/40 text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0"
         >
           <activeAtmoMeta.Icon className="w-3.5 h-3.5 shrink-0" />
-          <span>{activeAtmoMeta.label}</span>
+          <span className="landscape-phone:hidden">{activeAtmoMeta.label}</span>
         </button>
 
         <div
           role="group"
           aria-label="إضاءة المدينة"
-          className="hidden lg:flex items-center gap-0.5 shrink-0"
+          className="hidden lg:flex landscape-phone:hidden items-center gap-0.5 shrink-0"
         >
           {(
             [
@@ -752,7 +640,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           hoveredPlotId={hoveredPlotId}
           onHoverWaterEntity={setHoveredWaterEntity}
           onSelectPlot={onSelectPlot}
-          canClick={() => !dragRef.current.moved}
+          canClick={canTap}
         />
 
         {/* 1c. Living Strategic World: Perimeter Mist, Crosswalks, Day/Dusk/Night Lighting & Sidewalk Pedestrians */}
@@ -796,7 +684,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
           dir="rtl"
           onClick={(e) => {
             e.stopPropagation();
-            if (!dragRef.current.moved) {
+            if (canTap()) {
               onSelectPlot(
                 state.maritime.discoveredOilWells > 0 || offshoreBuilt
                   ? 'p-offshore'
@@ -873,7 +761,7 @@ export const RealisticCityCanvas: React.FC<RealisticCityCanvasProps> = ({
               key={plot.id}
               onClick={(e) => {
                 e.stopPropagation();
-                if (!dragRef.current.moved) onSelectPlot(plot.id);
+                if (canTap()) onSelectPlot(plot.id);
               }}
               onMouseEnter={() => setHoveredPlotId(plot.id)}
               onMouseLeave={() =>

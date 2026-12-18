@@ -45,6 +45,8 @@ import {
   GameStateSyncResponse,
   MigrateLocalResponse,
   SMART_BOT_PLANS,
+  TapChargeCreateResponse,
+  TapChargeVerifyResponse,
   WorldMapSyncResponse,
   apiRequest,
   createInitialState,
@@ -130,6 +132,51 @@ interface PendingAttackConfirm {
 }
 
 const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+const SESSION_TOKEN_STORAGE_KEY = 'enginora_city_game_session_token_v1';
+
+function readStoredSessionToken(): string | null {
+  try {
+    const val = window.sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY);
+    return val && val.trim() ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSessionToken(token: string | null): void {
+  try {
+    if (token && token.trim()) {
+      window.sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore restricted sessionStorage errors
+  }
+}
+
+function readTapChargeIdFromUrl(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const chargeId = params.get('tap_id');
+    return chargeId && chargeId.trim() ? chargeId.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearTapChargeIdFromUrl(): void {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('tap_id')) return;
+    url.searchParams.delete('tap_id');
+    const nextSearch = url.searchParams.toString();
+    const cleanUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+  } catch {
+    // Ignore history API issues
+  }
+}
 
 function hasSubstantialLocalProgress(local: GameState): boolean {
   const hqLevel = local.buildings.find((b) => b.type === 'hq')?.level ?? 1;
@@ -227,7 +274,9 @@ export default function App() {
   const [showBotModal, setShowBotModal] = useState(false);
   const [botModalTab, setBotModalTab] = useState<AdvisorModalTab>('qa');
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(() =>
+    readStoredSessionToken()
+  );
   const [isSyncBusy, setIsSyncBusy] = useState(false);
   const [coopQuestsData, setCoopQuestsData] = useState<CoopQuestsViewData | null>(null);
   const [coopLoading, setCoopLoading] = useState(false);
@@ -245,6 +294,13 @@ export default function App() {
   const syncInFlightRef = useRef<boolean>(false);
   const debounceTimerRef = useRef<number | null>(null);
   const lastServerPlayersRef = useRef<WorldMapSyncResponse['players']>([]);
+  const verifiedTapChargesRef = useRef<Set<string>>(new Set());
+
+  const setPersistedAuthToken = useCallback((nextToken: string | null) => {
+    writeStoredSessionToken(nextToken);
+    authTokenRef.current = nextToken;
+    setAuthToken(nextToken);
+  }, []);
 
   const pushToast = useCallback(
     (text: string, tone: ToastMessage['tone'] = 'info') => {
@@ -352,7 +408,7 @@ export default function App() {
               }
             }
           } else if (err.status === 401) {
-            setAuthToken(null);
+            setPersistedAuthToken(null);
             dirtyRef.current = false;
             pushToast('انتهت جلسة الدخول أو تم تحديث كلمة المرور. سجل الدخول مجددًا.', 'error');
           }
@@ -362,7 +418,7 @@ export default function App() {
         syncInFlightRef.current = false;
       }
     },
-    [applyStateSync, pushToast]
+    [applyStateSync, pushToast, setPersistedAuthToken]
   );
 
   const commitState = useCallback(
@@ -443,14 +499,90 @@ export default function App() {
       }
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401) {
-        setAuthToken(null);
+        setPersistedAuthToken(null);
         dirtyRef.current = false;
         pushToast('انتهت الجلسة. يرجى تسجيل الدخول مجددًا.', 'error');
       }
     } finally {
       setIsSyncBusy(false);
     }
-  }, [applyStateSync, pushToast, syncStateToServer]);
+  }, [applyStateSync, pushToast, setPersistedAuthToken, syncStateToServer]);
+
+  // Verify Tap Payments charge automatically when returning from Tap redirect (?tap_id=chg_...)
+  useEffect(() => {
+    if (!authToken) return;
+    const tapChargeId = readTapChargeIdFromUrl();
+    if (!tapChargeId || verifiedTapChargesRef.current.has(tapChargeId)) return;
+    verifiedTapChargesRef.current.add(tapChargeId);
+
+    let cancelled = false;
+    setIsSyncBusy(true);
+    void (async () => {
+      try {
+        const res = await apiRequest<TapChargeVerifyResponse>(
+          API_ENDPOINTS.gameTapVerify,
+          {
+            method: 'POST',
+            token: authToken,
+            baseUrl: API_BASE_URL,
+            body: { chargeId: tapChargeId },
+          }
+        );
+        if (cancelled) return;
+        serverRevisionRef.current = res.revision;
+        dirtyRef.current = false;
+        const hydrated = hydrateLoadedState(res.state, res.serverTimeUtc || Date.now());
+        applyStateSync(hydrated);
+        clearTapChargeIdFromUrl();
+
+        const normalizedStatus = String(res.chargeStatus || '').toUpperCase();
+        const isFailedStatus = [
+          'FAILED',
+          'DECLINED',
+          'DECLINE',
+          'CANCELLED',
+          'VOID',
+          'TIMEDOUT',
+          'ABANDONED',
+          'EXPIRED',
+        ].includes(normalizedStatus);
+
+        if (res.fulfilled || normalizedStatus === 'CAPTURED') {
+          soundFx.play('claim', hydrated.soundEnabled);
+          pushToast(
+            'تم تأكيد عملية الدفع عبر Tap Payments وتحديث رصيدك وحسابك بنجاح.',
+            'success'
+          );
+        } else if (isFailedStatus) {
+          soundFx.play('error', hydrated.soundEnabled);
+          pushToast('لم تكتمل عملية الدفع عبر Tap Payments.', 'error');
+        } else {
+          pushToast(
+            'عملية الدفع عبر Tap قيد التحقق من الخادم وسيتم التحديث فور الاكتمال.',
+            'info'
+          );
+        }
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiClientError && err.status === 401) {
+          setPersistedAuthToken(null);
+          dirtyRef.current = false;
+        }
+        clearTapChargeIdFromUrl();
+        pushToast(
+          err instanceof Error
+            ? err.message
+            : 'تعذر التحقق من حالة الدفع عبر Tap Payments حاليًا.',
+          'error'
+        );
+      } finally {
+        if (!cancelled) setIsSyncBusy(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [applyStateSync, authToken, pushToast, setPersistedAuthToken]);
 
   // Initial public config fetch & fast periodic refresh so Admin edits arrive promptly
   useEffect(() => {
@@ -1073,7 +1205,7 @@ export default function App() {
     pushToast(res.summary ?? step.title, 'success');
   };
 
-  // Store & Payment Handlers (Direct Atomic D1 Persistence via POST /api/game/payment-orders)
+  // Store & Payment Handlers (Tap Payments Gateway + Binance Manual Order)
   const handleSubmitPaymentOrder = async (
     productType: OrderProductType,
     productId: string,
@@ -1083,6 +1215,55 @@ export default function App() {
     receiptPreviewUrl?: string
   ): Promise<{ error?: string }> => {
     const token = authTokenRef.current;
+
+    if (paymentMethod === 'tap') {
+      if (!token) {
+        const errMsg = 'يرجى تسجيل الدخول بحسابك أولاً لإتمام الدفع عبر Tap Payments.';
+        soundFx.play('error', stateRef.current.soundEnabled);
+        pushToast(errMsg, 'error');
+        return { error: errMsg };
+      }
+
+      try {
+        const returnUrl = `${window.location.origin}${window.location.pathname}`;
+        const tapRes = await apiRequest<TapChargeCreateResponse>(
+          API_ENDPOINTS.gameTapCharge,
+          {
+            method: 'POST',
+            token,
+            baseUrl: API_BASE_URL,
+            body: {
+              productType,
+              productId,
+              returnUrl,
+            },
+          }
+        );
+
+        writeStoredSessionToken(token);
+        serverRevisionRef.current = tapRes.revision;
+        dirtyRef.current = false;
+        applyStateSync(
+          hydrateLoadedState(tapRes.state, tapRes.serverTimeUtc || Date.now())
+        );
+
+        window.location.assign(tapRes.transactionUrl);
+        return {};
+      } catch (err) {
+        const errMsg =
+          err instanceof Error
+            ? err.message
+            : 'تعذر إنشاء عملية الدفع عبر Tap Payments حاليًا.';
+        if (err instanceof ApiClientError && err.status === 401) {
+          setPersistedAuthToken(null);
+          dirtyRef.current = false;
+        }
+        soundFx.play('error', stateRef.current.soundEnabled);
+        pushToast(errMsg, 'error');
+        return { error: errMsg };
+      }
+    }
+
     let uploadedReceiptId: string | undefined;
     if (
       token &&
@@ -1156,7 +1337,7 @@ export default function App() {
             ? err.message
             : 'تعذر حفظ طلب الدفع في الخادم. يرجى المحاولة مجددًا.';
         if (err instanceof ApiClientError && err.status === 401) {
-          setAuthToken(null);
+          setPersistedAuthToken(null);
           dirtyRef.current = false;
         }
         soundFx.play('error', stateRef.current.soundEnabled);
@@ -1452,7 +1633,7 @@ export default function App() {
       return { error: res.error };
     }
 
-    // Logged-in user resubmitting rejected/pending registration data & receipt
+    // Logged-in user resubmitting rejected/pending registration data & payment
     if (authTokenRef.current) {
       setIsSyncBusy(true);
       try {
@@ -1483,9 +1664,43 @@ export default function App() {
         if (!synced) {
           return { error: 'تعذر تحديث الطلب على الخادم، يرجى المحاولة مرة أخرى.' };
         }
+
+        if (payload.paymentMethod === 'tap') {
+          const returnUrl = `${window.location.origin}${window.location.pathname}`;
+          const tapRes = await apiRequest<TapChargeCreateResponse>(
+            API_ENDPOINTS.gameTapCharge,
+            {
+              method: 'POST',
+              token: authTokenRef.current,
+              baseUrl: API_BASE_URL,
+              body: {
+                productType: 'registration_fee',
+                productId: 'reg_200_sar',
+                returnUrl,
+              },
+            }
+          );
+          writeStoredSessionToken(authTokenRef.current);
+          serverRevisionRef.current = tapRes.revision;
+          dirtyRef.current = false;
+          applyStateSync(
+            hydrateLoadedState(tapRes.state, tapRes.serverTimeUtc || Date.now())
+          );
+          window.location.assign(tapRes.transactionUrl);
+          return {};
+        }
+
         soundFx.play('claim', state.soundEnabled);
         pushToast('تم تحديث طلب التسجيل وإرساله للمراجعة في قاعدة البيانات.', 'success');
         return {};
+      } catch (err) {
+        soundFx.play('error', state.soundEnabled);
+        return {
+          error:
+            err instanceof Error
+              ? err.message
+              : 'تعذر تجهيز عملية الدفع عبر Tap Payments حاليًا.',
+        };
       } finally {
         setIsSyncBusy(false);
       }
@@ -1518,8 +1733,38 @@ export default function App() {
 
       serverRevisionRef.current = authRes.revision;
       dirtyRef.current = false;
-      setAuthToken(authRes.token);
-      authTokenRef.current = authRes.token;
+      setPersistedAuthToken(authRes.token);
+
+      if (payload.paymentMethod === 'tap') {
+        const hydrated = hydrateLoadedState(
+          authRes.state,
+          authRes.serverTimeUtc || currentNow
+        );
+        applyStateSync(hydrated);
+
+        const returnUrl = `${window.location.origin}${window.location.pathname}`;
+        const tapRes = await apiRequest<TapChargeCreateResponse>(
+          API_ENDPOINTS.gameTapCharge,
+          {
+            method: 'POST',
+            token: authRes.token,
+            baseUrl: API_BASE_URL,
+            body: {
+              productType: 'registration_fee',
+              productId: 'reg_200_sar',
+              returnUrl,
+            },
+          }
+        );
+
+        serverRevisionRef.current = tapRes.revision;
+        dirtyRef.current = false;
+        applyStateSync(
+          hydrateLoadedState(tapRes.state, tapRes.serverTimeUtc || Date.now())
+        );
+        window.location.assign(tapRes.transactionUrl);
+        return {};
+      }
 
       let uploadedOk = true;
       if (hasInlineReceipt && candidateReceiptId && payload.receiptPreviewUrl) {
@@ -1636,8 +1881,7 @@ export default function App() {
 
       serverRevisionRef.current = resolvedRevision;
       dirtyRef.current = false;
-      authTokenRef.current = loginRes.token;
-      setAuthToken(loginRes.token);
+      setPersistedAuthToken(loginRes.token);
       applyStateSync(resolvedState);
       soundFx.play('claim', resolvedState.soundEnabled);
 
@@ -1691,7 +1935,7 @@ export default function App() {
     }
     dirtyRef.current = false;
     serverRevisionRef.current = 1;
-    setAuthToken(null);
+    setPersistedAuthToken(null);
     setSelectedPlotId(null);
     setPendingBuildType(null);
     setActiveSection('city');
@@ -1742,8 +1986,8 @@ export default function App() {
     uiTheme.menuLayout === 'top_dock'
       ? 'flex-1 min-h-0 flex flex-col overflow-hidden relative'
       : uiTheme.sidebarPosition === 'left'
-        ? 'flex-1 min-h-0 flex flex-col md:flex-row-reverse overflow-hidden relative'
-        : 'flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden relative';
+        ? 'flex-1 min-h-0 flex flex-col md:flex-row-reverse landscape-phone:flex-row-reverse overflow-hidden relative'
+        : 'flex-1 min-h-0 flex flex-col md:flex-row landscape-phone:flex-row overflow-hidden relative';
 
   // Player Registration, Login & Server Gate
   if (!authToken || state.registration.status !== 'approved' || !isServerOpen) {
@@ -1819,7 +2063,7 @@ export default function App() {
         />
 
         {/* Active View Content */}
-        <main className="eng-main-stage flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden relative">
+        <main className="eng-main-stage flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row landscape-phone:flex-row overflow-hidden relative">
           {activeSection === 'city' && (
             <>
               <div className="flex-1 min-w-0 min-h-0 relative">
@@ -1838,7 +2082,7 @@ export default function App() {
                   onClick={(e) => {
                     if (e.target === e.currentTarget) setSelectedPlotId(null);
                   }}
-                  className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-end lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:block"
+                  className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-end lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:block landscape-phone:static landscape-phone:inset-auto landscape-phone:z-auto landscape-phone:bg-transparent landscape-phone:backdrop-blur-none landscape-phone:block landscape-phone:h-full"
                 >
                   <PlotInspectorPanel
                     state={state}
@@ -1879,7 +2123,7 @@ export default function App() {
           )}
 
           {activeSection === 'world_map' && (
-            <div className="flex-1 min-w-0 h-full">
+            <div className="flex-1 min-w-0 h-full overflow-hidden bg-[#070D1B]">
               <WorldMapView
                 state={state}
                 now={now}
@@ -2019,7 +2263,7 @@ export default function App() {
           {toast && (
             <div
               role="status"
-              className={`fixed bottom-16 sm:bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] text-center px-4 py-2.5 rounded-xl border shadow-2xl text-xs font-bold transition-opacity ${
+              className={`fixed bottom-16 sm:bottom-24 landscape-phone:bottom-10 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] text-center px-4 py-2.5 landscape-phone:py-1.5 rounded-xl border shadow-2xl text-xs font-bold transition-opacity ${
                 toast.tone === 'error'
                   ? 'bg-rose-950/95 border-rose-500/60 text-rose-100'
                   : toast.tone === 'success'

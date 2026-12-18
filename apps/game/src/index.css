@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @source "../../../packages/shared/src";
 
+@custom-variant landscape-phone (@media (orientation: landscape) and (max-height: 540px));
+
 @layer base {
   :root {
     --font-display: 'Changa', 'Cairo', system-ui, sans-serif;
@@ -52,6 +54,24 @@
   .eng-auth-screen,
   .eng-auth-screen * {
     touch-action: pan-x pan-y pinch-zoom;
+  }
+
+  /* Isolate interactive 2D/isometric map canvases so global button touch-action never breaks 2-finger pinch */
+  .eci-map-viewport {
+    touch-action: none !important;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
+  }
+
+  .eci-map-viewport * {
+    touch-action: none !important;
+  }
+
+  .eci-map-viewport [data-map-control="true"],
+  .eci-map-viewport [data-map-control="true"] * {
+    touch-action: manipulation !important;
   }
 
   @media (max-width: 767px) {
@@ -108,9 +128,24 @@
 }
 
 .eci-tactical-panel {
-  background: linear-gradient(180deg, rgba(15, 29, 53, 0.96), rgba(8, 16, 32, 0.98));
+  background: linear-gradient(180deg, rgba(12, 24, 46, 0.98), rgba(7, 15, 30, 0.99));
   border: 1px solid rgba(148, 163, 184, 0.22);
-  border-right: 3px solid var(--eci-danger);
+}
+
+/* Flush Command Center Console Primitives */
+.eci-console-frame {
+  background-color: var(--eci-bg-canvas);
+  border-color: var(--eci-border-strong);
+}
+
+.eci-console-bar {
+  background-color: #081224;
+  border-bottom: 1px solid var(--eci-border-hairline);
+}
+
+.eci-console-band {
+  background-color: #071020;
+  border-bottom: 1px solid var(--eci-border-hairline);
 }
 
 /* Restrained Backward-Compatible Command Surfaces */

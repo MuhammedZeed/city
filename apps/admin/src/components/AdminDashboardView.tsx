@@ -49,7 +49,9 @@ import {
   formatKsaDateTime,
   formatNumber,
   getMainBuildingLevel,
+  getPaymentMethodMeta,
   getTotalGems,
+  ActivePaymentMethodId,
   AdminBackupSnapshot,
   AdminConfig,
   AdminPlayerRecord,
@@ -61,6 +63,8 @@ import {
   MarketResourceId,
   PaymentMethodId,
   SpeedUpTierId,
+  TapGatewayMode,
+  TapGatewaySecretsStatus,
   TicketAttachment,
   TicketStatus,
 } from "@enginora/shared";
@@ -188,6 +192,7 @@ const ROLE_LABELS: Record<AdminRole, string> = {
 export const AdminDashboardView: React.FC<{
   adminToken?: string;
   adminConfig: AdminConfig;
+  tapSecretsStatus?: TapGatewaySecretsStatus;
   players: AdminPlayerRecord[];
   selectedPlayerId: string;
   onSelectPlayer: (accountId: string) => void;
@@ -263,6 +268,7 @@ export const AdminDashboardView: React.FC<{
 }> = ({
   adminToken,
   adminConfig,
+  tapSecretsStatus,
   players,
   selectedPlayerId,
   onSelectPlayer,
@@ -1235,8 +1241,10 @@ export const AdminDashboardView: React.FC<{
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-300 font-num">
-                        اللاعب: {ord.ownerCommander} ({ord.ownerAccountId}) · {PAYMENT_METHODS_META[ord.paymentMethod]?.name ?? ord.paymentMethod} ·{' '}
+                        اللاعب: {ord.ownerCommander} ({ord.ownerAccountId}) · {getPaymentMethodMeta(ord.paymentMethod).name}
+                        {ord.gatewayMode ? ` (${ord.gatewayMode === 'live' ? 'تشغيل حقيقي' : 'اختبار'})` : ''} ·{' '}
                         {ord.amountSar} ريال · {formatKsaDateTime(ord.createdAt)}
+                        {ord.tapChargeId ? ` · Tap Charge: ${ord.tapChargeId}` : ''}
                         {ord.transferRef ? ` · مرجع: ${ord.transferRef}` : ''}
                       </div>
                       {ord.note && (
@@ -2137,7 +2145,7 @@ export const AdminDashboardView: React.FC<{
                       <span>وسائل الدفع المتاحة والخصم المخصص لكل وسيلة</span>
                     </h4>
                     <span className="text-[11px] text-slate-400">
-                      أدخل بيانات التحويل ونسبة الخصم ثم اضغط حفظ لتظهر فورًا للاعبين عند الشحن أو التسجيل
+                      إعداد بوابة Tap Payments (الوضع التجريبي / التشغيل الحقيقي) ونسب الخصم، مع الإبقاء على Binance دون تغيير
                     </span>
                   </div>
                   {canEditPlatform && (
@@ -2155,15 +2163,16 @@ export const AdminDashboardView: React.FC<{
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {(Object.keys(PAYMENT_METHODS_META) as PaymentMethodId[])
+                  {(Object.keys(PAYMENT_METHODS_META) as ActivePaymentMethodId[])
                     .filter((mId) => isFounder || mId !== 'binance')
                     .map((mId) => {
                     const meta = PAYMENT_METHODS_META[mId];
                     const fallbackPm = {
-                      id: mId,
+                      id: mId as PaymentMethodId,
                       enabled: true,
                       discountPct: 0,
-                      bankOrNetwork: '',
+                      mode: mId === 'tap' ? ('test' as TapGatewayMode) : undefined,
+                      bankOrNetwork: mId === 'tap' ? 'Tap Payments' : '',
                       accountTitle: '',
                       accountNumber: '',
                       ibanOrAddress: '',
@@ -2171,6 +2180,7 @@ export const AdminDashboardView: React.FC<{
                       instructions: '',
                     };
                     const pm = configDraft.paymentMethods?.[mId] ?? fallbackPm;
+                    const tapMode: TapGatewayMode = pm.mode === 'live' ? 'live' : 'test';
                     const updatePmField = (
                       field:
                         | 'bankOrNetwork'
@@ -2282,91 +2292,246 @@ export const AdminDashboardView: React.FC<{
                           </div>
                         </div>
 
-                        <div className="pt-2.5 border-t border-slate-800/80 space-y-2">
-                          <div className="text-[11px] font-bold text-sky-300">
-                            بيانات التحويل والحساب الظاهرة للاعب عند اختيار هذه الوسيلة:
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {mId === 'tap' ? (
+                          <div className="pt-2.5 border-t border-slate-800/80 space-y-3">
+                            <div className="space-y-1.5">
+                              <div className="text-[11px] font-bold text-sky-300">
+                                وضع التشغيل لبوابة Tap Payments (Charges API — src_all / SAR):
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  disabled={!canEditPlatform}
+                                  onClick={() =>
+                                    updateConfigDraft((p) => {
+                                      const currentPm = p.paymentMethods?.tap ?? fallbackPm;
+                                      return {
+                                        ...p,
+                                        paymentMethods: {
+                                          ...p.paymentMethods,
+                                          tap: {
+                                            ...currentPm,
+                                            mode: 'test',
+                                          },
+                                        },
+                                      };
+                                    })
+                                  }
+                                  className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                                    tapMode === 'test'
+                                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                                      : 'bg-slate-950/75 border-slate-700 text-slate-400 hover:border-slate-600'
+                                  }`}
+                                >
+                                  الوضع التجريبي (Test)
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canEditPlatform}
+                                  onClick={() =>
+                                    updateConfigDraft((p) => {
+                                      const currentPm = p.paymentMethods?.tap ?? fallbackPm;
+                                      return {
+                                        ...p,
+                                        paymentMethods: {
+                                          ...p.paymentMethods,
+                                          tap: {
+                                            ...currentPm,
+                                            mode: 'live',
+                                          },
+                                        },
+                                      };
+                                    })
+                                  }
+                                  className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                                    tapMode === 'live'
+                                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                                      : 'bg-slate-950/75 border-slate-700 text-slate-400 hover:border-slate-600'
+                                  }`}
+                                >
+                                  التشغيل الحقيقي (Live)
+                                </button>
+                              </div>
+                              <div
+                                className={`p-2.5 rounded-lg border text-[10px] leading-relaxed ${
+                                  tapMode === 'live'
+                                    ? 'bg-emerald-950/40 border-emerald-500/45 text-emerald-200'
+                                    : 'bg-amber-950/40 border-amber-500/45 text-amber-200'
+                                }`}
+                              >
+                                {tapMode === 'live'
+                                  ? 'التشغيل الحقيقي (Live) مفعّل حاليًا — تأكد من اكتمال اختبار التكامل التجريبي وجاهزية TAP_LIVE_SECRET_KEY في الخادم.'
+                                  : 'الوضع التجريبي (Test) مفعّل افتراضيًا — لا تنتقل إلى الدفع الحقيقي قبل اختبار التكامل التجريبي والتحقق من Webhook الخادم.'}
+                              </div>
+                            </div>
+
+                            <div className="p-2.5 rounded-lg bg-slate-950/75 border border-slate-800 space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-bold text-slate-200 flex items-center gap-1.5">
+                                  <Lock className="w-3.5 h-3.5 text-amber-300" />
+                                  <span>حالة مفاتيح Tap السرية (Cloudflare Worker Secrets)</span>
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[10px] font-num">
+                                <div className="px-2 py-1.5 rounded bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-1">
+                                  <span className="text-slate-400">Test Secret:</span>
+                                  <span
+                                    className={
+                                      tapSecretsStatus?.testSecretConfigured
+                                        ? 'text-emerald-300 font-bold'
+                                        : 'text-rose-300 font-bold'
+                                    }
+                                  >
+                                    {tapSecretsStatus
+                                      ? tapSecretsStatus.testSecretConfigured
+                                        ? 'مهيأ'
+                                        : 'غير مهيأ'
+                                      : 'على الخادم'}
+                                  </span>
+                                </div>
+                                <div className="px-2 py-1.5 rounded bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-1">
+                                  <span className="text-slate-400">Live Secret:</span>
+                                  <span
+                                    className={
+                                      tapSecretsStatus?.liveSecretConfigured
+                                        ? 'text-emerald-300 font-bold'
+                                        : 'text-amber-300 font-bold'
+                                    }
+                                  >
+                                    {tapSecretsStatus
+                                      ? tapSecretsStatus.liveSecretConfigured
+                                        ? 'مهيأ'
+                                        : 'غير مهيأ'
+                                      : 'على الخادم'}
+                                  </span>
+                                </div>
+                                <div className="px-2 py-1.5 rounded bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-1">
+                                  <span className="text-slate-400">Webhook:</span>
+                                  <span
+                                    className={
+                                      tapSecretsStatus?.webhookSecretConfigured
+                                        ? 'text-emerald-300 font-bold'
+                                        : 'text-slate-300 font-bold'
+                                    }
+                                  >
+                                    {tapSecretsStatus
+                                      ? tapSecretsStatus.webhookSecretConfigured
+                                        ? 'مهيأ'
+                                        : 'التحقق عبر API'
+                                      : 'على الخادم'}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="text-[10px] text-slate-400 leading-relaxed">
+                                يتم حفظ مفاتيح Tap السرية في Cloudflare Worker Secrets فقط (
+                                <span className="font-num text-slate-300">
+                                  TAP_TEST_SECRET_KEY / TAP_LIVE_SECRET_KEY
+                                </span>
+                                ) ولا تُخزَّن أو تُعرض بعد الحفظ في الواجهة لحماية البوابة.
+                              </div>
+                            </div>
+
                             <div>
                               <label className="block text-[10px] text-slate-400 mb-0.5">
-                                {mId === 'binance' ? 'الشبكة / المنصة (مثلاً TRC20 / Binance Pay)' : 'اسم البنك أو المزود'}
+                                تعليمات إضافية للاعب عند الدفع عبر Tap (اختياري)
                               </label>
                               <input
                                 type="text"
                                 disabled={!canEditPlatform}
-                                value={pm.bankOrNetwork ?? ''}
-                                onChange={(e) => updatePmField('bankOrNetwork', e.target.value)}
-                                placeholder={mId === 'binance' ? 'TRC20 / Binance Pay' : 'مثال: مصرف الراجحي'}
-                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
+                                value={pm.instructions ?? ''}
+                                onChange={(e) => updatePmField('instructions', e.target.value)}
+                                placeholder="مثال: سيتم تحويلك إلى صفحة Tap الآمنة لإتمام الدفع ثم تفعيل الطلب تلقائيًا..."
+                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="pt-2.5 border-t border-slate-800/80 space-y-2">
+                            <div className="text-[11px] font-bold text-sky-300">
+                              بيانات التحويل والحساب الظاهرة للاعب عند اختيار هذه الوسيلة:
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-0.5">
+                                  {mId === 'binance' ? 'الشبكة / المنصة (مثلاً TRC20 / Binance Pay)' : 'اسم البنك أو المزود'}
+                                </label>
+                                <input
+                                  type="text"
+                                  disabled={!canEditPlatform}
+                                  value={pm.bankOrNetwork ?? ''}
+                                  onChange={(e) => updatePmField('bankOrNetwork', e.target.value)}
+                                  placeholder={mId === 'binance' ? 'TRC20 / Binance Pay' : 'مثال: مصرف الراجحي'}
+                                  className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-0.5">
+                                  اسم المستفيد / صاحب الحساب
+                                </label>
+                                <input
+                                  type="text"
+                                  disabled={!canEditPlatform}
+                                  value={pm.accountTitle ?? ''}
+                                  onChange={(e) => updatePmField('accountTitle', e.target.value)}
+                                  placeholder="الاسم الظاهر للمحول..."
+                                  className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-0.5">
+                                  {mId === 'binance' ? 'معرّف Binance Pay ID' : 'رقم الحساب / رقم الجوال / البطاقة'}
+                                </label>
+                                <input
+                                  type="text"
+                                  disabled={!canEditPlatform}
+                                  value={pm.accountNumber ?? ''}
+                                  onChange={(e) => updatePmField('accountNumber', e.target.value)}
+                                  placeholder={mId === 'binance' ? 'Pay ID' : 'رقم الحساب أو الجوال...'}
+                                  className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-amber-200 font-num"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-0.5">
+                                  {mId === 'binance' ? 'عنوان المحفظة (Wallet Address)' : 'رقم الآيبان (IBAN)'}
+                                </label>
+                                <input
+                                  type="text"
+                                  disabled={!canEditPlatform}
+                                  value={pm.ibanOrAddress ?? ''}
+                                  onChange={(e) => updatePmField('ibanOrAddress', e.target.value)}
+                                  placeholder={mId === 'binance' ? 'عنوان USDT...' : 'SA...'}
+                                  className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-emerald-200 font-num"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                رابط الدفع المباشر (اختياري — يبدأ بـ https://)
+                              </label>
+                              <input
+                                type="url"
+                                disabled={!canEditPlatform}
+                                value={pm.paymentLink ?? ''}
+                                onChange={(e) => updatePmField('paymentLink', e.target.value)}
+                                placeholder="https://..."
+                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-sky-300 font-num"
                               />
                             </div>
                             <div>
                               <label className="block text-[10px] text-slate-400 mb-0.5">
-                                اسم المستفيد / صاحب الحساب
+                                تعليمات إضافية للاعب
                               </label>
                               <input
                                 type="text"
                                 disabled={!canEditPlatform}
-                                value={pm.accountTitle ?? ''}
-                                onChange={(e) => updatePmField('accountTitle', e.target.value)}
-                                placeholder="الاسم الظاهر للمحول..."
-                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-0.5">
-                                {mId === 'binance' ? 'معرّف Binance Pay ID' : 'رقم الحساب / رقم الجوال / البطاقة'}
-                              </label>
-                              <input
-                                type="text"
-                                disabled={!canEditPlatform}
-                                value={pm.accountNumber ?? ''}
-                                onChange={(e) => updatePmField('accountNumber', e.target.value)}
-                                placeholder={mId === 'binance' ? 'Pay ID' : 'رقم الحساب أو الجوال...'}
-                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-amber-200 font-num"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-0.5">
-                                {mId === 'binance' ? 'عنوان المحفظة (Wallet Address)' : 'رقم الآيبان (IBAN)'}
-                              </label>
-                              <input
-                                type="text"
-                                disabled={!canEditPlatform}
-                                value={pm.ibanOrAddress ?? ''}
-                                onChange={(e) => updatePmField('ibanOrAddress', e.target.value)}
-                                placeholder={mId === 'binance' ? 'عنوان USDT...' : 'SA...'}
-                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-emerald-200 font-num"
+                                value={pm.instructions ?? ''}
+                                onChange={(e) => updatePmField('instructions', e.target.value)}
+                                placeholder="مثال: أرفق صورة الإيصال واكتب رقم المرجع بعد التحويل..."
+                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
                               />
                             </div>
                           </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-0.5">
-                              رابط الدفع المباشر (اختياري — يبدأ بـ https://)
-                            </label>
-                            <input
-                              type="url"
-                              disabled={!canEditPlatform}
-                              value={pm.paymentLink ?? ''}
-                              onChange={(e) => updatePmField('paymentLink', e.target.value)}
-                              placeholder="https://..."
-                              className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-sky-300 font-num"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-0.5">
-                              تعليمات إضافية للاعب
-                            </label>
-                            <input
-                              type="text"
-                              disabled={!canEditPlatform}
-                              value={pm.instructions ?? ''}
-                              onChange={(e) => updatePmField('instructions', e.target.value)}
-                              placeholder="مثال: أرفق صورة الإيصال واكتب رقم المرجع بعد التحويل..."
-                              className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
-                            />
-                          </div>
-                        </div>
+                        )}
                       </div>
                     );
                   })}

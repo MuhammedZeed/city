@@ -27,6 +27,7 @@ import {
   DEFAULT_ADMIN_CONFIG,
   GAME_GRAPHIC_ASSETS_CATALOG,
   GameGraphicAssetKey,
+  TapGatewaySecretsStatus,
   TicketAttachment,
   TicketStatus,
   apiRequest,
@@ -88,6 +89,9 @@ export default function App() {
   );
   const [backupSnapshots, setBackupSnapshots] = useState<AdminBackupSnapshot[]>([]);
   const [roleCredentials, setRoleCredentials] = useState<AdminRoleCredentialStatus[]>([]);
+  const [tapSecretsStatus, setTapSecretsStatus] = useState<TapGatewaySecretsStatus | undefined>(
+    undefined
+  );
   const [now, setNow] = useState<number>(() => Date.now());
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [busyAction, setBusyAction] = useState(false);
@@ -127,6 +131,7 @@ export default function App() {
       setPlayers([]);
       setBackupSnapshots([]);
       setRoleCredentials([]);
+      setTapSecretsStatus(undefined);
       setLoginPassword('');
       setLoginError(msg || 'انتهت الجلسة الإدارية. يرجى تسجيل الدخول مرة أخرى.');
     },
@@ -144,6 +149,7 @@ export default function App() {
         });
         setAdminRole(res.role);
         setAdminConfig(res.adminConfig);
+        setTapSecretsStatus(res.tapSecretsStatus);
         setPlayers(res.players);
         setSelectedPlayerId((prev) => {
           if (prev && res.players.some((p) => p.accountId === prev)) return prev;
@@ -232,6 +238,7 @@ export default function App() {
     setPlayers([]);
     setBackupSnapshots([]);
     setRoleCredentials([]);
+    setTapSecretsStatus(undefined);
     setSelectedPlayerId('');
     setLoginPassword('');
     setLoginError(null);
@@ -454,6 +461,9 @@ export default function App() {
         body: { adminConfig: nextConfig },
       });
       setAdminConfig(res.adminConfig);
+      if (res.tapSecretsStatus) {
+        setTapSecretsStatus(res.tapSecretsStatus);
+      }
       setPlayers((prev) =>
         prev.map((p) => ({
           ...p,
@@ -974,6 +984,7 @@ export default function App() {
           <AdminDashboardView
             adminToken={adminToken}
             adminConfig={adminConfig}
+            tapSecretsStatus={tapSecretsStatus}
             players={players}
             selectedPlayerId={selectedPlayerId}
             onSelectPlayer={setSelectedPlayerId}

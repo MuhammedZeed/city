@@ -48,6 +48,7 @@ import {
   useTransparentBuildingSprites,
   useWorldMapProps,
 } from '../utils/spriteProcessor';
+import { useMapGestures } from '../utils/mapGestures';
 
 interface WorldMapViewProps {
   state: GameState;
@@ -187,40 +188,55 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     [state.cityCoords.x, state.cityCoords.y]
   );
 
+  const MIN_WORLD_ZOOM = 0.28;
+  const MAX_WORLD_ZOOM = 2.05;
+
+  const getDefaultWorldZoom = () => {
+    if (typeof window !== 'undefined' && window.innerWidth > window.innerHeight && window.innerHeight <= 540) {
+      return 0.78;
+    }
+    return 1.0;
+  };
+
+  const initialWorldZoom = getDefaultWorldZoom();
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const cameraGroupRef = useRef<SVGGElement | null>(null);
-  const initialCam = { x: -playerOrigin.x, y: -playerOrigin.y, zoom: 1.0 };
+  const initialCam = {
+    x: -playerOrigin.x * initialWorldZoom,
+    y: -playerOrigin.y * initialWorldZoom,
+    zoom: initialWorldZoom,
+  };
   const targetCamRef = useRef({ ...initialCam });
   const currentCamRef = useRef({ ...initialCam });
   const lastCullCamRef = useRef({ ...initialCam });
   const [cullCam, setCullCam] = useState({ ...initialCam });
 
-  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
-  const dragRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastY: number;
-    moved: boolean;
-  }>({
-    active: false,
-    startX: 0,
-    startY: 0,
-    lastX: 0,
-    lastY: 0,
-    moved: false,
-  });
+  const clampPan = (x: number, y: number, z: number) => {
+    const maxX = Math.max(2400, 4800 * z);
+    const maxY = Math.max(1400, 2600 * z);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    };
+  };
 
-  React.useEffect(() => {
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let rafId = 0;
-    let prevMs = performance.now();
-
-    const applyTransform = (cam: { x: number; y: number; zoom: number }) => {
+  const {
+    canTap,
+    stepZoomAnchored,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handleWheel,
+  } = useMapGestures({
+    viewportRef,
+    targetCamRef,
+    currentCamRef,
+    minZoom: MIN_WORLD_ZOOM,
+    maxZoom: MAX_WORLD_ZOOM,
+    clampPan,
+    getCoordScale: (rect) =>
+      Math.max(rect.width / VIEWBOX_W, rect.height / VIEWBOX_H),
+    onCameraTransform: (cam) => {
       const g = cameraGroupRef.current;
       if (!g) return;
       g.setAttribute(
@@ -235,44 +251,8 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
         lastCullCamRef.current = { x: cam.x, y: cam.y, zoom: cam.zoom };
         setCullCam({ x: cam.x, y: cam.y, zoom: cam.zoom });
       }
-    };
-    applyTransform(currentCamRef.current);
-
-    const tick = (nowMs: number) => {
-      const dt = Math.min(0.05, Math.max(0.004, (nowMs - prevMs) / 1000));
-      prevMs = nowMs;
-      const t = targetCamRef.current;
-      const c = currentCamRef.current;
-
-      if (reducedMotion) {
-        c.x = t.x;
-        c.y = t.y;
-        c.zoom = t.zoom;
-        applyTransform(c);
-      } else {
-        const stiffness = dragRef.current.active ? 26 : 11.5;
-        const alpha = 1 - Math.exp(-stiffness * dt);
-        const dx = t.x - c.x;
-        const dy = t.y - c.y;
-        const dz = t.zoom - c.zoom;
-        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 || Math.abs(dz) > 0.0002) {
-          c.x += dx * alpha;
-          c.y += dy * alpha;
-          c.zoom += dz * alpha;
-          applyTransform(c);
-        } else if (c.x !== t.x || c.y !== t.y || c.zoom !== t.zoom) {
-          c.x = t.x;
-          c.y = t.y;
-          c.zoom = t.zoom;
-          applyTransform(c);
-        }
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+    },
+  });
 
   const playerHq = getMainBuildingLevel(state);
   const reconRevealPct = getReconRevealPct(state);
@@ -348,7 +328,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [state.worldMap, visibleBounds, selectedTileId]);
 
   const visibleWildernessSectors = useMemo(() => {
-    if (cullCam.zoom < 0.52) return [];
+    if (cullCam.zoom < 0.44) return [];
     const { minWorldX, maxWorldX, minWorldY, maxWorldY } = visibleBounds;
     const gx0 = Math.max(WORLD_MIN_X, Math.floor(minWorldX / SECTOR_W + CENTER_X) - 1);
     const gx1 = Math.min(WORLD_MAX_X, Math.ceil(maxWorldX / SECTOR_W + CENTER_X) + 1);
@@ -380,24 +360,11 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     selectedTile.protectedUntil && selectedTile.protectedUntil > now
   );
 
-  const clampPan = (x: number, y: number, z: number) => {
-    const maxX = Math.max(2400, 4800 * z);
-    const maxY = Math.max(1400, 2600 * z);
-    return {
-      x: Math.max(-maxX, Math.min(maxX, x)),
-      y: Math.max(-maxY, Math.min(maxY, y)),
-    };
+  const stepZoom = (delta: number, clientX?: number, clientY?: number) => {
+    stepZoomAnchored(delta, clientX, clientY);
   };
 
-  const stepZoom = (delta: number) => {
-    const t = targetCamRef.current;
-    const nextZoom = Math.max(0.32, Math.min(1.95, Number((t.zoom + delta).toFixed(3))));
-    const ratio = nextZoom / t.zoom;
-    const clamped = clampPan(t.x * ratio, t.y * ratio, nextZoom);
-    targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
-  };
-
-  const focusCameraOnSector = (x: number, y: number, zoom = 1.0) => {
+  const focusCameraOnSector = (x: number, y: number, zoom = getDefaultWorldZoom()) => {
     const clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, Math.round(x)));
     const clampedY = Math.max(WORLD_MIN_Y, Math.min(WORLD_MAX_Y, Math.round(y)));
     const pos = sectorToPos(clampedX, clampedY);
@@ -416,97 +383,6 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     setJumpY(String(clampedY));
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (pointersRef.current.size === 1) {
-      pinchRef.current = null;
-      dragRef.current = {
-        active: true,
-        startX: e.clientX,
-        startY: e.clientY,
-        lastX: e.clientX,
-        lastY: e.clientY,
-        moved: false,
-      };
-    } else if (pointersRef.current.size >= 2) {
-      const pts = Array.from(pointersRef.current.values());
-      const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      pinchRef.current = {
-        dist: d,
-        midX: (pts[0].x + pts[1].x) / 2,
-        midY: (pts[0].y + pts[1].y) / 2,
-      };
-      dragRef.current.active = false;
-      dragRef.current.moved = true;
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointersRef.current.has(e.pointerId)) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (pointersRef.current.size >= 2) {
-      const pts = Array.from(pointersRef.current.values());
-      const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      const midX = (pts[0].x + pts[1].x) / 2;
-      const midY = (pts[0].y + pts[1].y) / 2;
-      const prev = pinchRef.current;
-
-      if (prev && prev.dist > 8) {
-        const ratio = d / prev.dist;
-        const t = targetCamRef.current;
-        const nextZoom = Math.max(0.32, Math.min(1.95, Number((t.zoom * ratio).toFixed(3))));
-        const mdx = midX - prev.midX;
-        const mdy = midY - prev.midY;
-        const clamped = clampPan(t.x + mdx * 1.4, t.y + mdy * 1.4, nextZoom);
-        targetCamRef.current = { x: clamped.x, y: clamped.y, zoom: nextZoom };
-      }
-      dragRef.current.moved = true;
-      pinchRef.current = { dist: d, midX, midY };
-      return;
-    }
-
-    if (!dragRef.current.active) return;
-    const totalDx = e.clientX - dragRef.current.startX;
-    const totalDy = e.clientY - dragRef.current.startY;
-    if (Math.hypot(totalDx, totalDy) > 5) {
-      dragRef.current.moved = true;
-    }
-    const stepDx = e.clientX - dragRef.current.lastX;
-    const stepDy = e.clientY - dragRef.current.lastY;
-    dragRef.current.lastX = e.clientX;
-    dragRef.current.lastY = e.clientY;
-    const t = targetCamRef.current;
-    const clamped = clampPan(t.x + stepDx * 1.35, t.y + stepDy * 1.35, t.zoom);
-    targetCamRef.current = { ...t, x: clamped.x, y: clamped.y };
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    pointersRef.current.delete(e.pointerId);
-    if (pointersRef.current.size === 1) {
-      const remaining = Array.from(pointersRef.current.values())[0];
-      pinchRef.current = null;
-      dragRef.current = {
-        active: true,
-        startX: remaining.x,
-        startY: remaining.y,
-        lastX: remaining.x,
-        lastY: remaining.y,
-        moved: true,
-      };
-    } else if (pointersRef.current.size === 0) {
-      pinchRef.current = null;
-      dragRef.current.active = false;
-    }
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    stepZoom(e.deltaY < 0 ? 0.12 : -0.12);
-  };
-
   const selectedInf = Math.min(attackCounts.infantry, state.units.infantry ?? 0);
   const selectedTnk = Math.min(attackCounts.tank, state.units.tank ?? 0);
   const selectedAir = Math.min(attackCounts.aircraft, state.units.aircraft ?? 0);
@@ -521,7 +397,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
   const totalSiteLoot = siteStock.wheat + siteStock.wood + siteStock.iron;
 
   return (
-    <div className="flex flex-col lg:flex-row h-full overflow-hidden">
+    <div className="flex flex-col lg:flex-row landscape-phone:flex-row h-full overflow-hidden">
       {/* Borderless Open-World Isometric 2.5D Strategy Map */}
       <div
         ref={viewportRef}
@@ -531,29 +407,29 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
         onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerUp}
         onWheel={handleWheel}
-        onDoubleClick={() => {
+        onDoubleClick={(e) => {
           const t = targetCamRef.current;
           if (t.zoom > 1.25) {
-            focusCameraOnSector(state.cityCoords.x, state.cityCoords.y, 1.0);
+            focusCameraOnSector(state.cityCoords.x, state.cityCoords.y, getDefaultWorldZoom());
           } else {
-            stepZoom(0.32);
+            stepZoom(0.32, e.clientX, e.clientY);
           }
         }}
-        className="relative flex-1 min-h-0 overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing bg-[#2A4C1F]"
+        className="eci-map-viewport relative flex-1 min-h-0 overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing bg-[#2A4C1F]"
       >
         {/* Top Right Title & Live Server Stats Overlay */}
-        <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 pointer-events-none px-3 py-1.5 rounded bg-[#060D1A]/92 eci-hairline border space-y-0.5">
-          <div className="text-xs sm:text-sm font-bold text-amber-300">
+        <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 landscape-phone:top-1.5 landscape-phone:right-2 z-20 pointer-events-none px-3 py-1.5 landscape-phone:px-2 landscape-phone:py-1 rounded bg-[#060D1A]/92 eci-hairline border space-y-0.5">
+          <div className="text-xs sm:text-sm landscape-phone:text-[11px] font-bold text-amber-300">
             خريطة العالم المفتوحة
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-200">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] landscape-phone:text-[10px] text-slate-200">
             <span className="inline-flex items-center gap-1 font-num text-[#4ADE80]">
-              <Users className="w-3.5 h-3.5" />
+              <Users className="w-3.5 h-3.5 landscape-phone:w-3 landscape-phone:h-3" />
               <span>المدن: {realCitiesCount}/150</span>
             </span>
             <span className="text-slate-600">·</span>
             <span className="inline-flex items-center gap-1 font-num text-amber-200">
-              <PackageOpen className="w-3.5 h-3.5" />
+              <PackageOpen className="w-3.5 h-3.5 landscape-phone:w-3 landscape-phone:h-3" />
               <span>الموارد: {resourceSitesCount}</span>
             </span>
           </div>
@@ -561,9 +437,10 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
 
         {/* Selected Sector Readout + Coordinate Quick-Jump + Inspector Toggle (Top-Left) */}
         <div
+          data-map-control="true"
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
-          className="hidden lg:flex absolute top-3 left-3 z-20 items-center gap-2 px-2.5 py-1.5 rounded bg-[#060D1A]/94 eci-hairline border text-xs text-slate-200"
+          className="hidden lg:flex landscape-phone:hidden absolute top-3 left-3 z-20 items-center gap-2 px-2.5 py-1.5 rounded bg-[#060D1A]/94 eci-hairline border text-xs text-slate-200"
         >
           <Compass className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span className="font-num font-bold text-amber-300">
@@ -616,16 +493,17 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
 
         {/* Camera Zoom & Center Controls + Mobile Inspector Trigger */}
         <div
+          data-map-control="true"
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
-          className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-20 flex items-center gap-1 p-1 rounded bg-[#060D1A]/94 eci-hairline border"
+          className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 landscape-phone:bottom-1.5 landscape-phone:left-2 z-20 flex items-center gap-1 p-1 landscape-phone:p-0.5 rounded bg-[#060D1A]/94 eci-hairline border"
         >
           <button
             type="button"
             title="تكبير"
             aria-label="تكبير"
-            onClick={() => stepZoom(0.16)}
-            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300"
+            onClick={() => stepZoom(0.18)}
+            className="min-w-[36px] min-h-[36px] landscape-phone:min-w-[32px] landscape-phone:min-h-[32px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300"
           >
             <ZoomIn className="w-4 h-4" />
           </button>
@@ -633,16 +511,18 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             type="button"
             title="تصغير"
             aria-label="تصغير"
-            onClick={() => stepZoom(-0.16)}
-            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300"
+            onClick={() => stepZoom(-0.18)}
+            className="min-w-[36px] min-h-[36px] landscape-phone:min-w-[32px] landscape-phone:min-h-[32px] flex items-center justify-center rounded hover:bg-[#0F1D35] text-slate-200 hover:text-amber-300"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
           <span className="eci-divider-v h-4" />
           <button
             type="button"
-            onClick={() => focusCameraOnSector(state.cityCoords.x, state.cityCoords.y, 1.0)}
-            className="min-h-[36px] flex items-center gap-1.5 px-2.5 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap"
+            onClick={() =>
+              focusCameraOnSector(state.cityCoords.x, state.cityCoords.y, getDefaultWorldZoom())
+            }
+            className="min-h-[36px] landscape-phone:min-h-[32px] flex items-center gap-1.5 px-2.5 landscape-phone:px-2 py-1 rounded hover:bg-[#0F1D35] text-xs font-semibold text-slate-200 hover:text-amber-300 whitespace-nowrap"
           >
             <Maximize2 className="w-3.5 h-3.5 shrink-0" />
             <span>مدينتي</span>
@@ -650,14 +530,14 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
           <button
             type="button"
             onClick={() => setInspectorOpen((v) => !v)}
-            className={`lg:hidden min-h-[36px] flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-bold whitespace-nowrap ${
+            className={`lg:hidden landscape-phone:flex min-h-[36px] landscape-phone:min-h-[32px] flex items-center gap-1.5 px-2.5 landscape-phone:px-2 py-1 rounded text-xs font-bold whitespace-nowrap ${
               inspectorOpen
                 ? 'bg-[#1D4ED8] text-white'
                 : 'bg-[#0F1D35] text-amber-300 border border-amber-500/40'
             }`}
           >
             <Compass className="w-3.5 h-3.5 shrink-0" />
-            <span>القطاع</span>
+            <span>{inspectorOpen ? 'إخفاء' : 'القطاع'}</span>
           </button>
         </div>
 
@@ -695,7 +575,10 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             </radialGradient>
           </defs>
 
-          <g ref={cameraGroupRef} transform={`translate(${initialCam.x}, ${initialCam.y}) scale(1)`}>
+          <g
+            ref={cameraGroupRef}
+            transform={`translate(${initialCam.x}, ${initialCam.y}) scale(${initialCam.zoom})`}
+          >
             {/* 1. Infinite Borderless Upright Terrain Surface */}
             <rect
               x="-32000"
@@ -718,7 +601,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                   transform={`translate(${sec.pos.x}, ${sec.pos.y})`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!dragRef.current.moved) {
+                    if (canTap()) {
                       setSelectedTileId(sec.id);
                       setSelectedWildernessFallback(createWildernessTileAt(sec.x, sec.y));
                       setJumpX(String(sec.x));
@@ -883,7 +766,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                   transform={`translate(${pos.x}, ${pos.y})`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!dragRef.current.moved) {
+                    if (canTap()) {
                       setSelectedTileId(tile.id);
                       setSelectedWildernessFallback(null);
                       setJumpX(String(tile.x));
@@ -1162,8 +1045,8 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
 
       {/* Contextual Sector Inspector Drawer (Opens only on selection or manual toggle) */}
       {inspectorOpen && (
-        <aside className="w-full lg:w-[355px] shrink-0 eci-surface-elevated border-t lg:border-t-0 lg:border-r border-slate-800 flex flex-col max-h-[54dvh] lg:max-h-full z-20">
-          <div className="flex items-center justify-between px-4 py-3 eci-hairline-b shrink-0">
+        <aside className="w-full lg:w-[355px] landscape-phone:w-[272px] shrink-0 eci-surface-elevated border-t lg:border-t-0 lg:border-r landscape-phone:border-t-0 landscape-phone:border-r border-slate-800 flex flex-col max-h-[54dvh] lg:max-h-full landscape-phone:max-h-full landscape-phone:h-full z-20">
+          <div className="flex items-center justify-between px-4 py-3 landscape-phone:px-3 landscape-phone:py-2 eci-hairline-b shrink-0">
             <div className="min-w-0">
               <div className="text-[11px] text-amber-400 font-semibold flex items-center gap-1.5">
                 <Compass className="w-3.5 h-3.5 shrink-0" />
@@ -1171,7 +1054,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
                   قطاع ({selectedTile.x} | {selectedTile.y})
                 </span>
               </div>
-              <h3 className="text-sm font-bold text-slate-100 truncate mt-0.5">
+              <h3 className="text-sm landscape-phone:text-xs font-bold text-slate-100 truncate mt-0.5">
                 {selectedTile.kind === 'player_city' ? state.cityName : selectedTile.name}
               </h3>
             </div>
@@ -1186,9 +1069,9 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
             </button>
           </div>
 
-          <div className="p-4 overflow-y-auto space-y-4">
-            {/* Mobile Coordinate Quick-Jump */}
-            <div className="lg:hidden flex items-center gap-2 pb-3 eci-hairline-b">
+          <div className="p-4 landscape-phone:p-3 overflow-y-auto space-y-4 landscape-phone:space-y-3">
+            {/* Mobile & Landscape Quick-Jump */}
+            <div className="lg:hidden landscape-phone:flex flex items-center gap-2 pb-3 landscape-phone:pb-2 eci-hairline-b">
               <Compass className="w-4 h-4 text-amber-400 shrink-0" />
               <input
                 type="number"
