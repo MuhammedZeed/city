@@ -1,4 +1,5 @@
 import {
+  ActivePaymentMethodId,
   AdminConfig,
   BuildingType,
   CityPlotDef,
@@ -7,6 +8,7 @@ import {
   GameServerConfig,
   GameUiThemeConfig,
   GemPackageConfig,
+  LegacyPaymentMethodId,
   MarketOffer,
   MarketResourceId,
   MonthlyRewardDayConfig,
@@ -842,27 +844,18 @@ export const DEFAULT_GEM_PACKAGES: GemPackageConfig[] = [
   { id: 'pack-royal', name: 'الباقة الملكية', baseGems: 5000, bonusGems: 1000, priceSar: 500 },
 ];
 
+export const ACTIVE_PAYMENT_METHOD_IDS: ActivePaymentMethodId[] = ['tap', 'binance'];
+
 export const PAYMENT_METHODS_META: Record<
-  PaymentMethodId,
-  { id: PaymentMethodId; name: string; subtitle: string; requiresReceipt: boolean }
+  ActivePaymentMethodId,
+  { id: ActivePaymentMethodId; name: string; subtitle: string; requiresReceipt: boolean }
 > = {
-  apple_pay: {
-    id: 'apple_pay',
-    name: 'Apple Pay',
-    subtitle: 'دفع إلكتروني سريع عبر Apple Pay — يدخل الطلب للمراجعة قبل التفعيل.',
+  tap: {
+    id: 'tap',
+    name: 'Tap Payments',
+    subtitle:
+      'الدفع الإلكتروني الآمن عبر صفحة Tap (مدى / Apple Pay / البطاقات الائتمانية) بالريال السعودي.',
     requiresReceipt: false,
-  },
-  mada: {
-    id: 'mada',
-    name: 'بطاقة مدى',
-    subtitle: 'الشبكة السعودية للمدفوعات — مطابقة يدوية من الإدارة قبل التفعيل.',
-    requiresReceipt: false,
-  },
-  bank_transfer: {
-    id: 'bank_transfer',
-    name: 'التحويل البنكي',
-    subtitle: 'تحويل بنكي مباشر مع إرفاق صورة الفاتورة أو الإيصال للمراجعة المالية.',
-    requiresReceipt: true,
   },
   binance: {
     id: 'binance',
@@ -871,6 +864,50 @@ export const PAYMENT_METHODS_META: Record<
     requiresReceipt: true,
   },
 };
+
+export const LEGACY_PAYMENT_METHODS_META: Record<
+  LegacyPaymentMethodId,
+  { id: LegacyPaymentMethodId; name: string; subtitle: string; requiresReceipt: boolean }
+> = {
+  apple_pay: {
+    id: 'apple_pay',
+    name: 'Apple Pay (سجل سابق)',
+    subtitle: 'وسيلة دفع تاريخية مسجلة قبل الترقية إلى Tap Payments.',
+    requiresReceipt: false,
+  },
+  mada: {
+    id: 'mada',
+    name: 'بطاقة مدى (سجل سابق)',
+    subtitle: 'وسيلة دفع تاريخية مسجلة قبل الترقية إلى Tap Payments.',
+    requiresReceipt: false,
+  },
+  bank_transfer: {
+    id: 'bank_transfer',
+    name: 'التحويل البنكي (سجل سابق)',
+    subtitle: 'وسيلة دفع تاريخية مسجلة قبل الترقية إلى Tap Payments.',
+    requiresReceipt: true,
+  },
+};
+
+export function getPaymentMethodMeta(id: PaymentMethodId | string): {
+  id: string;
+  name: string;
+  subtitle: string;
+  requiresReceipt: boolean;
+} {
+  if (id in PAYMENT_METHODS_META) {
+    return PAYMENT_METHODS_META[id as ActivePaymentMethodId];
+  }
+  if (id in LEGACY_PAYMENT_METHODS_META) {
+    return LEGACY_PAYMENT_METHODS_META[id as LegacyPaymentMethodId];
+  }
+  return {
+    id: String(id),
+    name: String(id || 'وسيلة دفع'),
+    subtitle: '',
+    requiresReceipt: false,
+  };
+}
 
 export const DEFAULT_GAME_SERVERS: GameServerConfig[] = [
   {
@@ -891,37 +928,14 @@ export const DEFAULT_GAME_SERVERS: GameServerConfig[] = [
   },
 ];
 
-export const DEFAULT_PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethodConfig> = {
-  apple_pay: {
-    id: 'apple_pay',
+export const DEFAULT_PAYMENT_METHODS: Record<ActivePaymentMethodId, PaymentMethodConfig> = {
+  tap: {
+    id: 'tap',
     enabled: true,
     discountPct: 0,
+    mode: 'test',
     note: '',
-    bankOrNetwork: '',
-    accountTitle: '',
-    accountNumber: '',
-    ibanOrAddress: '',
-    paymentLink: '',
-    instructions: '',
-  },
-  mada: {
-    id: 'mada',
-    enabled: true,
-    discountPct: 0,
-    note: '',
-    bankOrNetwork: '',
-    accountTitle: '',
-    accountNumber: '',
-    ibanOrAddress: '',
-    paymentLink: '',
-    instructions: '',
-  },
-  bank_transfer: {
-    id: 'bank_transfer',
-    enabled: true,
-    discountPct: 0,
-    note: '',
-    bankOrNetwork: '',
+    bankOrNetwork: 'Tap Payments',
     accountTitle: '',
     accountNumber: '',
     ibanOrAddress: '',
@@ -1217,9 +1231,7 @@ export const DEFAULT_ADMIN_CONFIG: AdminConfig = {
   registrationFeeSar: 200,
   servers: DEFAULT_GAME_SERVERS.map((s) => ({ ...s })),
   paymentMethods: {
-    apple_pay: { ...DEFAULT_PAYMENT_METHODS.apple_pay },
-    mada: { ...DEFAULT_PAYMENT_METHODS.mada },
-    bank_transfer: { ...DEFAULT_PAYMENT_METHODS.bank_transfer },
+    tap: { ...DEFAULT_PAYMENT_METHODS.tap },
     binance: { ...DEFAULT_PAYMENT_METHODS.binance },
   },
   resourcePriceBounds: {

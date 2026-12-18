@@ -8,7 +8,10 @@ import {
   GameGraphicOverrideMeta,
   GameServerConfig,
   GameState,
+  OrderProductType,
   PaymentOrder,
+  TapGatewayMode,
+  TapGatewaySecretsStatus,
 } from '../types/game';
 
 /**
@@ -28,6 +31,8 @@ export const API_ENDPOINTS = {
   authForgotPassword: '/api/auth/forgot-password',
   gameState: '/api/game/state',
   gamePaymentOrders: '/api/game/payment-orders',
+  gameTapCharge: '/api/game/tap/charge',
+  gameTapVerify: '/api/game/tap/verify',
   gameMigrateLocal: '/api/game/migrate-local',
   gameReset: '/api/game/reset',
   gameWorldMap: '/api/game/world-map',
@@ -110,6 +115,37 @@ export interface GamePaymentOrderResponse {
   serverTimeUtc: number;
 }
 
+export interface TapChargeCreateRequest {
+  productType: OrderProductType;
+  productId: string;
+  returnUrl?: string;
+}
+
+export interface TapChargeCreateResponse {
+  ok: true;
+  chargeId: string;
+  transactionUrl: string;
+  mode: TapGatewayMode;
+  order: PaymentOrder;
+  revision: number;
+  state: GameState;
+  adminConfig: AdminConfig;
+  serverTimeUtc: number;
+}
+
+export interface TapChargeVerifyResponse {
+  ok: true;
+  chargeId: string;
+  chargeStatus: string;
+  fulfilled: boolean;
+  alreadyProcessed?: boolean;
+  order: PaymentOrder | null;
+  revision: number;
+  state: GameState;
+  adminConfig: AdminConfig;
+  serverTimeUtc: number;
+}
+
 export interface MigrateLocalResponse {
   ok: true;
   migrated: boolean;
@@ -146,6 +182,7 @@ export interface AdminOverviewResponse {
   ok: true;
   role: AdminRole;
   adminConfig: AdminConfig;
+  tapSecretsStatus?: TapGatewaySecretsStatus;
   players: AdminPlayerRecord[];
   backups?: AdminBackupSnapshot[];
   serverTimeUtc: number;
@@ -154,6 +191,7 @@ export interface AdminOverviewResponse {
 export interface AdminConfigUpdateResponse {
   ok: true;
   adminConfig: AdminConfig;
+  tapSecretsStatus?: TapGatewaySecretsStatus;
   serverTimeUtc: number;
 }
 

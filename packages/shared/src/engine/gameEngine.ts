@@ -326,10 +326,13 @@ export function cloneAdminConfig(cfg: AdminConfig): AdminConfig {
       ? cfg.servers.map((s) => ({ ...s }))
       : DEFAULT_GAME_SERVERS.map((s) => ({ ...s })),
     paymentMethods: {
-      apple_pay: { ...defaultPm.apple_pay, ...(pm.apple_pay ?? {}) },
-      mada: { ...defaultPm.mada, ...(pm.mada ?? {}) },
-      bank_transfer: { ...defaultPm.bank_transfer, ...(pm.bank_transfer ?? {}) },
-      binance: { ...defaultPm.binance, ...(pm.binance ?? {}) },
+      tap: {
+        ...defaultPm.tap,
+        ...(pm.tap ?? {}),
+        id: 'tap',
+        mode: pm.tap?.mode === 'live' ? 'live' : 'test',
+      },
+      binance: { ...defaultPm.binance, ...(pm.binance ?? {}), id: 'binance' },
     },
     resourcePriceBounds: {
       wheat: { ...cfg.resourcePriceBounds.wheat },
@@ -706,21 +709,16 @@ export function hydrateLoadedState(
                 ? savedCfg.servers.map((s) => ({ ...s }))
                 : DEFAULT_GAME_SERVERS.map((s) => ({ ...s })),
             paymentMethods: {
-              apple_pay: {
-                ...DEFAULT_PAYMENT_METHODS.apple_pay,
-                ...(savedCfg.paymentMethods?.apple_pay ?? {}),
-              },
-              mada: {
-                ...DEFAULT_PAYMENT_METHODS.mada,
-                ...(savedCfg.paymentMethods?.mada ?? {}),
-              },
-              bank_transfer: {
-                ...DEFAULT_PAYMENT_METHODS.bank_transfer,
-                ...(savedCfg.paymentMethods?.bank_transfer ?? {}),
+              tap: {
+                ...DEFAULT_PAYMENT_METHODS.tap,
+                ...(savedCfg.paymentMethods?.tap ?? {}),
+                id: 'tap',
+                mode: savedCfg.paymentMethods?.tap?.mode === 'live' ? 'live' : 'test',
               },
               binance: {
                 ...DEFAULT_PAYMENT_METHODS.binance,
                 ...(savedCfg.paymentMethods?.binance ?? {}),
+                id: 'binance',
               },
             },
             resourcePriceBounds: hydratedBounds,
@@ -3605,17 +3603,10 @@ export function submitPaymentOrder(
     title = `${title} — خصم وسيلة الدفع ${discountPct}%`;
   }
 
-  if (
-    (paymentMethod === 'bank_transfer' || paymentMethod === 'binance') &&
-    !receiptPreviewUrl &&
-    !receiptId
-  ) {
+  if (paymentMethod === 'binance' && !receiptPreviewUrl && !receiptId) {
     return {
       state,
-      error:
-        paymentMethod === 'binance'
-          ? 'يرجى إرفاق صورة إيصال تحويل بايننس (رقم العملية المرجعي اختياري).'
-          : 'يرجى إرفاق صورة الفاتورة / إيصال التحويل البنكي (رقم العملية المرجعي اختياري).',
+      error: 'يرجى إرفاق صورة إيصال تحويل بايننس (رقم العملية المرجعي اختياري).',
     };
   }
 
@@ -4528,7 +4519,8 @@ export function submitPlayerRegistration(
   const email = payload.email.trim();
   const phone = payload.phone.trim();
   const transferRef = (payload.transferRef ?? '').trim();
-  const paymentMethod: PaymentMethodId = payload.paymentMethod ?? 'bank_transfer';
+  const paymentMethod: PaymentMethodId =
+    payload.paymentMethod === 'binance' ? 'binance' : 'tap';
   const targetServerId =
     payload.serverId ??
     state.selectedServerId ??
@@ -4560,10 +4552,10 @@ export function submitPlayerRegistration(
   if (phone.length < 9) {
     return { state, error: 'أدخل رقم الجوال بشكل صحيح.' };
   }
-  if (!payload.receiptPreviewUrl && !payload.receiptId) {
+  if (paymentMethod === 'binance' && !payload.receiptPreviewUrl && !payload.receiptId) {
     return {
       state,
-      error: `يرجى إرفاق صورة فاتورة دفع رسوم التسجيل (${feeSar} ريال).`,
+      error: `يرجى إرفاق صورة إيصال تحويل بايننس لرسوم التسجيل (${feeSar} ريال).`,
     };
   }
   if (!payload.acceptedPolicies) {
@@ -4588,7 +4580,10 @@ export function submitPlayerRegistration(
     amountSar: feeSar,
     paymentMethod,
     transferRef: transferRef || undefined,
-    receiptName: payload.receiptName || 'فاتورة-التسجيل.png',
+    receiptName:
+      paymentMethod === 'binance'
+        ? payload.receiptName || 'فاتورة-التسجيل.png'
+        : payload.receiptName,
     ...(payload.receiptId ? { receiptId: payload.receiptId } : {}),
     receiptPreviewUrl: payload.receiptPreviewUrl,
     status: 'pending',

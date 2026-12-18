@@ -65,12 +65,22 @@ export type MarketResourceId =
   | 'crude_oil'
   | 'natural_gas';
 
-export type PaymentMethodId = 'apple_pay' | 'mada' | 'bank_transfer' | 'binance';
+export type ActivePaymentMethodId = 'tap' | 'binance';
+export type LegacyPaymentMethodId = 'apple_pay' | 'mada' | 'bank_transfer';
+export type PaymentMethodId = ActivePaymentMethodId | LegacyPaymentMethodId;
+export type TapGatewayMode = 'test' | 'live';
+
+export interface TapGatewaySecretsStatus {
+  testSecretConfigured: boolean;
+  liveSecretConfigured: boolean;
+  webhookSecretConfigured: boolean;
+}
 
 export interface PaymentMethodConfig {
   id: PaymentMethodId;
   enabled: boolean;
   discountPct: number;
+  mode?: TapGatewayMode;
   note?: string;
   bankOrNetwork?: string;
   accountTitle?: string;
@@ -585,7 +595,8 @@ export interface AdminConfig {
   tradePointsPer100NetGems: number;
   registrationFeeSar: number;
   servers: GameServerConfig[];
-  paymentMethods: Record<PaymentMethodId, PaymentMethodConfig>;
+  paymentMethods: Record<ActivePaymentMethodId, PaymentMethodConfig> &
+    Partial<Record<LegacyPaymentMethodId, PaymentMethodConfig>>;
   resourcePriceBounds: Record<MarketResourceId, MarketPriceBounds>;
   monthlyRewards: MonthlyRewardDayConfig[];
   notificationsEnabled: boolean;
@@ -602,6 +613,10 @@ export interface PaymentOrder {
   productTitle: string;
   amountSar: number;
   paymentMethod: PaymentMethodId;
+  gatewayProvider?: 'tap';
+  gatewayMode?: TapGatewayMode;
+  tapChargeId?: string;
+  gatewayStatus?: string;
   receiptName?: string;
   receiptId?: string;
   receiptPreviewUrl?: string;
